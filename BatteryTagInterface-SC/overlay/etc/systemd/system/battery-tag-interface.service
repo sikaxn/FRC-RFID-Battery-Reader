@@ -1,0 +1,17 @@
+[Unit]
+Description=Battery Tag Interface (ACR122U)
+After=pcscd.service network.target
+Wants=pcscd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/battery-tag-interface/server.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+systemctl daemon-reload
+systemctl enable pcscd.service battery-tag-interface.service
+systemctl restart pcscd.service
+systemctl restart battery-tag-interface.service

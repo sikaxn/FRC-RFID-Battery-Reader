@@ -1,0 +1,13 @@
+Package: battery-tag-interface
+Version: 1.0.0
+Description: ACR122U NDEF battery tag reader and writer for Systemcore
+Section: robotics
+Priority: optional
+Maintainer: FRC RFID Battery Reader
+Architecture: aarch64
+Source: local
+X-Port: 7520
+X-Has-UI: true
+X-Auto-Start: true
+X-Icon-Path: /usr/share/battery-tag-interface.png
+X-Services: battery-tag-interface,pcscd

@@ -1,0 +1,15 @@
+# Downloaded by build-on-systemcore.sh; never commit third-party archives or extracted files.
+.vendor/
+_extract/
+third_party/
+.package-stage/
+*.ipk
+
+# These are copied from .vendor/ into .package-stage/ by the build script.
+overlay/usr/lib/pcsc/
+overlay/usr/lib/libpcsclite*
+overlay/usr/lib/libpolkit-gobject*
+overlay/usr/sbin/pcscd
+overlay/etc/libccid_Info.plist
+overlay/etc/reader.conf.d/libccidtwin
+__pycache__/
