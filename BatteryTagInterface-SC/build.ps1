@@ -11,6 +11,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSCommandPath
 $cache = Join-Path $root '.vendor'
+$control = Get-Content (Join-Path $root 'control\control')
+$packageName = (($control | Where-Object { $_ -match '^Package:\s*' }) -replace '^Package:\s*', '').Trim()
+$packageVersion = (($control | Where-Object { $_ -match '^Version:\s*' }) -replace '^Version:\s*', '').Trim()
+if (!$packageName -or !$packageVersion) { throw 'control/control must define Package and Version.' }
+$packageFile = "$packageName`_$packageVersion`_aarch64.ipk"
 $pscp = 'C:\Program Files (x86)\PuTTY\pscp.exe'
 $plink = 'C:\Program Files (x86)\PuTTY\plink.exe'
 if (!(Test-Path $pscp) -or !(Test-Path $plink)) { throw 'PuTTY pscp.exe and plink.exe are required.' }
@@ -36,5 +41,5 @@ foreach ($package in $packages.GetEnumerator()) {
 & $pscp -batch -r -pw $Password "$root\overlay\usr\share" "$Username@$Systemcore`:/tmp/BatteryTagInterface-SC/overlay/usr/"
 & $pscp -batch -pw $Password "$cache\*.deb" "$Username@$Systemcore`:/tmp/BatteryTagInterface-SC/.vendor/"
 & $plink -batch -ssh -pw $Password "$Username@$Systemcore" 'echo systemcore | sudo -S sh -c "cd /tmp/BatteryTagInterface-SC && chmod +x build-on-systemcore.sh && ./build-on-systemcore.sh"'
-& $pscp -batch -pw $Password "$Username@$Systemcore`:/tmp/BatteryTagInterface-SC/battery-tag-interface_1.0.0_aarch64.ipk" $root
-Write-Host "Built $(Join-Path $root 'battery-tag-interface_1.0.0_aarch64.ipk')"
+& $pscp -batch -pw $Password "$Username@$Systemcore`:/tmp/BatteryTagInterface-SC/$packageFile" $root
+Write-Host "Built $(Join-Path $root $packageFile)"

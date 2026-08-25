@@ -66,6 +66,10 @@ missing archive.
 Install `battery-tag-interface_1.0.0_aarch64.ipk` in the Systemcore Package
 Manager or with `sudo opkg install --force-reinstall <file>.ipk`.
 
+Before a new release, increment `Version:` in `control/control`. `build.ps1`
+reads that value and downloads the matching versioned IPK; do not reuse an old
+IPK with a newer source tree.
+
 ## Verify and troubleshoot
 
 ```sh

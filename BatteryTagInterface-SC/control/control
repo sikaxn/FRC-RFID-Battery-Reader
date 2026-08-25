@@ -1,5 +1,5 @@
 Package: battery-tag-interface
-Version: 1.0.0
+Version: 1.0.1
 Description: ACR122U NDEF battery tag reader and writer for Systemcore
 Section: robotics
 Priority: optional
