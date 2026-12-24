@@ -1,0 +1,15 @@
+[Unit]
+Description=Battery Tag PC/SC Smart Card Daemon
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/opt/battery-tag-interface/sbin/pcscd --foreground
+Environment=LD_LIBRARY_PATH=/opt/battery-tag-interface/lib
+RuntimeDirectory=battery-tag-pcscd
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

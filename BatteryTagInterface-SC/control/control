@@ -1,5 +1,5 @@
 Package: battery-tag-interface
-Version: 1.0.1
+Version: 1.1.0
 Description: ACR122U NDEF battery tag reader and writer for Systemcore
 Section: robotics
 Priority: optional
@@ -9,5 +9,5 @@ Source: local
 X-Port: 7520
 X-Has-UI: true
 X-Auto-Start: true
-X-Icon-Path: /usr/share/battery-tag-interface.png
-X-Services: battery-tag-interface,pcscd
+X-Icon-Path: /opt/battery-tag-interface/icon.png
+X-Services: battery-tag-interface,battery-tag-pcscd

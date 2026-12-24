@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes as C
 from ctypes import byref
+from pathlib import Path
 
 SCARD_SCOPE_SYSTEM = 2
 SCARD_SHARE_SHARED = 2
@@ -57,7 +58,8 @@ class Card:
 
 class Pcsc:
     def __init__(self):
-        self.api = C.CDLL("libpcsclite.so.1")
+        library = Path(__file__).resolve().parent.parent / "lib/libpcsclite.so.1"
+        self.api = C.CDLL(str(library))
         self.api.SCardEstablishContext.argtypes = [DWORD, C.c_void_p, C.c_void_p, C.POINTER(SCARDCONTEXT)]
         self.api.SCardEstablishContext.restype = LONG
         self.api.SCardReleaseContext.argtypes = [SCARDCONTEXT]

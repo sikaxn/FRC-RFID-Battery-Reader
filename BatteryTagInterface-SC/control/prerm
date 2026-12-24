@@ -1,3 +1,11 @@
 #!/bin/sh
-systemctl stop battery-tag-interface.service 2>/dev/null || true
-systemctl disable battery-tag-interface.service 2>/dev/null || true
+# Stop both package-owned services before opkg removes their files.
+case "$1" in
+    remove|upgrade|deconfigure)
+        systemctl stop battery-tag-interface.service 2>/dev/null || true
+        systemctl disable battery-tag-interface.service 2>/dev/null || true
+        systemctl stop battery-tag-pcscd.service 2>/dev/null || true
+        systemctl disable battery-tag-pcscd.service 2>/dev/null || true
+        ;;
+esac
+exit 0

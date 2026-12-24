@@ -1,11 +1,12 @@
 [Unit]
 Description=Battery Tag Interface (ACR122U)
-After=pcscd.service network.target
-Wants=pcscd.service
+After=battery-tag-pcscd.service network.target
+Wants=battery-tag-pcscd.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/battery-tag-interface/server.py
+ExecStart=/opt/battery-tag-interface/app/server.py
+Environment=LD_LIBRARY_PATH=/opt/battery-tag-interface/lib
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true

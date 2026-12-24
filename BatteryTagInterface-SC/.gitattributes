@@ -1,0 +1,4 @@
+*.sh text eol=lf
+control/* text eol=lf
+overlay/etc/systemd/system/*.service text eol=lf
+overlay/opt/battery-tag-interface/app/*.py text eol=lf

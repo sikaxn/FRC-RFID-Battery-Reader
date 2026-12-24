@@ -1,15 +1,16 @@
-# Downloaded by build-on-systemcore.sh; never commit third-party archives or extracted files.
+# Downloaded sources and local build artifacts.
 .vendor/
 _extract/
 third_party/
 .package-stage/
 *.ipk
+__pycache__/
 
-# These are copied from .vendor/ into .package-stage/ by the build script.
+# Legacy build artifacts may still exist in old working trees. They are never
+# copied into the new package.
 overlay/usr/lib/pcsc/
 overlay/usr/lib/libpcsclite*
 overlay/usr/lib/libpolkit-gobject*
 overlay/usr/sbin/pcscd
 overlay/etc/libccid_Info.plist
 overlay/etc/reader.conf.d/libccidtwin
-__pycache__/
