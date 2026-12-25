@@ -13,6 +13,7 @@ from time import monotonic, sleep
 from urllib.parse import unquote, urlparse
 
 from battery import add_usage, normalize, timestamp, upsert_robot_usage
+from battery_cache import LastBatteryCache
 from boot_tag import BootTagGuard, TagSwappedError
 from ndef import (initialize_classic_1k, parse_text_record, read_user_area,
                   text_record, uid, unwrap_ndef_tlv, wrap_raw_ndef,
@@ -37,6 +38,7 @@ TRACKER = Tracker()
 WRITE_LIMITER = WriteLimiter()
 WRITE_QUEUE = WriteQueue()
 BOOT_TAG = BootTagGuard()
+LAST_BATTERY = LastBatteryCache()
 INDICATOR = ReaderIndicator()
 QUEUE_RETRY_AFTER = 0.0
 LAST_ALERT_BEEP_AT = 0.0
@@ -75,6 +77,14 @@ def note_write_rate(count: int):
     RUNTIME.observe("highWriteRate", count > 5,
                     f"High tag write activity: {count} writes in one minute" if count > 5 else None,
                     "tag")
+
+
+def tag_temporarily_missing(error: Exception) -> bool:
+    if not isinstance(error, PcscError):
+        return False
+    message = str(error).lower()
+    return any(part in message for part in (
+        "no card is present", "0x8010000c", "0x80100067", "0x80100068", "0x80100069"))
 
 
 def selected_reader() -> str | None:
@@ -213,6 +223,7 @@ def read_battery(card) -> dict:
 def read_known_battery(card) -> dict:
     result = read_battery(card)
     BOOT_TAG.observe_valid(result["uid"], result["battery"]["sn"])
+    LAST_BATTERY.observe(result)
     return result
 
 
@@ -250,7 +261,9 @@ def write_battery(card, record, automatic: bool = False,
         actual = read_battery(card)
         if actual["uid"] != card_uid or actual["battery"] != record:
             raise RuntimeError("Battery record read-back did not match the write")
-    return {"uid": card_uid, "battery": record, "verified": verify}
+    result = {"uid": card_uid, "battery": record, "verified": verify}
+    LAST_BATTERY.observe(result)
+    return result
 
 
 def write_raw(card, message: bytes) -> dict:
@@ -265,6 +278,7 @@ def write_raw(card, message: bytes) -> dict:
         actual = read_ndef(card)
         if actual["uid"] != card_uid or actual["ndefHex"] != message.hex().upper():
             raise RuntimeError("NDEF read-back did not match the write")
+    LAST_BATTERY.forget_uid(card_uid)
     return {"uid": card_uid, "writtenBytes": len(message), "verified": verify}
 
 
@@ -368,9 +382,13 @@ def override_tag(target_uid: str) -> dict:
             present = read_battery(card)
             if present["uid"] != target_uid:
                 raise ApiError("The tag changed while confirming the override; read it again", 409)
+            previous_uid = BOOT_TAG.status()["expectedTagUid"]
             changed = BOOT_TAG.override(present["uid"], present["battery"]["sn"])
+            LAST_BATTERY.observe(present)
             if changed:
                 TRACKER.reset_for_tag_override()
+                if previous_uid:
+                    WRITE_QUEUE.remove(previous_uid)
             RUNTIME.event("warning", f"Battery tag override accepted for UID {target_uid}", "tag")
             return BOOT_TAG.status()
         finally:
@@ -382,10 +400,17 @@ def override_tag(target_uid: str) -> dict:
 def process_queued_write(card: dict | None, wait_for_lock: bool = False) -> dict | None:
     """Apply the latest desired record when its tag is present and robot is disabled."""
     global QUEUE_RETRY_AFTER
-    if card is None or WRITE_LIMITER.remaining() > 0 or monotonic() < QUEUE_RETRY_AFTER:
+    if card is None:
+        waiting = WRITE_QUEUE.count() > 0
+        RUNTIME.observe("queuedTagMissing", waiting,
+                        "Queued write waiting for its battery tag to return" if waiting else None,
+                        "tag", level="warning")
+        return None
+    if WRITE_LIMITER.remaining() > 0 or monotonic() < QUEUE_RETRY_AFTER:
         return None
     if WRITE_QUEUE.get(card["uid"]) is None:
         return None
+    RUNTIME.observe("queuedTagMissing", False, None, "tag")
     acquired = NFC_LOCK.acquire(timeout=10.0) if wait_for_lock else NFC_LOCK.acquire(blocking=False)
     if not acquired:
         return None
@@ -443,13 +468,19 @@ def process_queued_write(card: dict | None, wait_for_lock: bool = False) -> dict
     except WriteRateLimited:
         return None
     except Exception as exc:
-        QUEUE_RETRY_AFTER = monotonic() + 5.0
+        missing = tag_temporarily_missing(exc)
+        QUEUE_RETRY_AFTER = monotonic() + (1.0 if missing else 5.0)
         if started and job is not None:
             RUNTIME.finish_write(job["action"], exc)
-            if reader_card is not None:
+            if reader_card is not None and not missing:
                 reader_signal("error", reader_card)
-        if job is not None and job.get("autoIntent"):
+        if job is not None and job.get("autoIntent") and not missing:
             TRACKER.failed()
+        if missing:
+            RUNTIME.observe("queuedTagMissing", True,
+                            "Tag moved during a queued write; waiting for the same tag to return",
+                            "tag", level="warning")
+            return None
         if "authenticate" in str(exc).lower() or "authenticate" in str(exc.__cause__).lower():
             RUNTIME.authentication_failure(exc)
         RUNTIME.observe("queuedWriteError", str(exc),
@@ -585,9 +616,7 @@ def tracking_loop():
                 last_record_read = monotonic()
             if link is not None:
                 link.publish_state({"protocol": 1, "version": VERSION,
-                                    "tagPresent": card is not None,
-                                    "uid": card["uid"] if card else None,
-                                    "battery": card["battery"] if card else None,
+                                    **LAST_BATTERY.nt_state(card, last_scanned_uid),
                                     "service": service_status()})
             driver_connected = TRACKER.status(automatic)["javaDriverConnected"]
             RUNTIME.observe("driverConnected", driver_connected,
@@ -705,6 +734,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(operation(read_ndef))
             if path == "/api/battery/read":
                 return self.reply(operation(read_known_battery))
+            if path == "/api/battery/last":
+                return self.reply(LAST_BATTERY.snapshot())
             return self.reply({"error": "Not found"}, 404)
         except ApiError as exc:
             return self.reply({"error": str(exc), **({"code": exc.code} if exc.code else {})}, exc.status)
@@ -780,8 +811,11 @@ class Handler(BaseHTTPRequestHandler):
                                                 "cc": 0, "n": note, "u": []},
                                          allow_pending=True)
                 result = operation(initialize, "Tag initialization")
+                previous_uid = BOOT_TAG.status()["expectedTagUid"]
                 BOOT_TAG.override(result["uid"], result["battery"]["sn"])
                 TRACKER.reset_for_tag_override()
+                if previous_uid and previous_uid != result["uid"]:
+                    WRITE_QUEUE.remove(previous_uid)
                 WRITE_QUEUE.remove(result["uid"])
                 return self.reply(result)
             if path == "/api/battery/write":

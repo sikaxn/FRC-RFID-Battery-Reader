@@ -35,6 +35,9 @@ by the existing Python service. There is no Node.js process on SystemCore.
   version, session ID, and instantaneous power. Fields without a live source
   show `—` or `Unavailable`; the optional Java driver is neutral.
 - **Battery Tag** reads the card and sets Normal, Practice, Scrap, or Other.
+  When the tag is removed, Status and Battery Tag keep the last validated
+  battery record visible as read-only data. The UTC/Local control changes only
+  displayed times; tag records remain UTC.
 - **Tag Maintenance** initializes tags, edits battery records and usage history,
   records manual usage, exports and restores JSON backups, and verifies a
   read-back. Raw NDEF and user-area diagnostics are collapsed under Advanced.
@@ -66,6 +69,8 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
   A free write slot is used immediately. Battery record edits and automatic
   usage are queued per tag UID when another write used the slot; newer edits
   merge into the desired record and only that record is written.
+  Reader movement or temporary tag removal leaves the queued job intact. It
+  resumes only after the same validated UID returns and the robot is disabled.
   Initialization and raw NDEF actions wait for a write slot. A queued write or
   more than five write attempts in a rolling minute shows a Status warning.
 - Every non-initialization write validates the current card as a battery tag.
@@ -73,6 +78,11 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
   Swapping to another UID blocks writes until the user explicitly overrides it
   on Battery Tag. Initialization can prepare a compatible blank tag and makes
   it active. The active UID persists across service restarts in the same boot.
+  `GET /api/battery/last` returns the last validated UID and battery record
+  even when no card is present. This record is stored in
+  `/var/lib/battery-tag-interface/last-battery.json` and never authorizes a
+  write. NetworkTables keeps the same data published with `Tag/Present=false`
+  and `Tag/LastKnown=true`; a new valid tag replaces it when read.
 - The ACR122U's automatic card-detection buzzer is disabled when the reader
   connects. Solid green means a tag is ready; solid red with no tag means the
   reader is idle in tag management mode. Solid amber means writing. Slow amber
@@ -169,7 +179,7 @@ cd .\BatteryTagInterface-SC
 `SDK_DIR` set if the SDK is elsewhere. The cross build downloads pinned
 PC/SC-Lite and CCID source archives into the ignored
 `build/vendor/` cache, verifies their SHA-256 hashes, compiles them with the SDK,
-and produces `dist/battery-tag-interface_1.11.2_aarch64.ipk` locally. The build
+and produces `dist/battery-tag-interface_1.12.0_aarch64.ipk` locally. The build
 also stages RobotPy NTCore's Python 3.13 ARM64 wheels under the package's
 private directory. It bundles `service/driver-example` as a ZIP served from
 Help, omitting local Gradle build output.

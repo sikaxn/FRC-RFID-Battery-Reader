@@ -29,7 +29,8 @@ class NtLink:
             ("Service/DriverVersionMismatch", "boolean"),
             ("Service/TagSwapped", "boolean"),
             ("Service/RecoveryConflict", "string"),
-            ("Tag/Present", "boolean"), ("Tag/UID", "string"),
+            ("Tag/Present", "boolean"), ("Tag/LastKnown", "boolean"),
+            ("Tag/ReaderUID", "string"), ("Tag/UID", "string"),
             ("Tag/SerialNumber", "string"), ("Tag/FirstUseUtc", "string"),
             ("Tag/ChargeCycles", "integer"), ("Tag/StatusCode", "integer"),
             ("Tag/UsageCount", "integer"),
@@ -48,6 +49,7 @@ class NtLink:
             ("VoltageV", "double", MISSING_NUMBER),
             ("PowerW", "double", MISSING_NUMBER),
             ("EnergyKj", "double", MISSING_NUMBER),
+            ("EnergyStartsAtZero", "boolean", False),
         ):
             topic = getattr(self.instance, f"get_{kind}_topic")(f"{ROOT}/Driver/{name}")
             self.typed_driver[name] = topic.subscribe(default)
@@ -68,6 +70,8 @@ class NtLink:
             "Service/TagSwapped": bool(service.get("tagSwapped")),
             "Service/RecoveryConflict": str(service.get("recoveryConflict") or ""),
             "Tag/Present": bool(value.get("tagPresent")),
+            "Tag/LastKnown": bool(value.get("lastKnown")),
+            "Tag/ReaderUID": str(value.get("readerUid") or ""),
             "Tag/UID": str(value.get("uid") or ""),
             "Tag/SerialNumber": str(battery.get("sn") or ""),
             "Tag/FirstUseUtc": str(battery.get("fu") or ""),
@@ -101,6 +105,8 @@ class NtLink:
                 measured = self.typed_driver[topic].get()
                 if measured >= 0:
                     sample[field] = measured
+            if self.typed_driver["EnergyStartsAtZero"].get():
+                sample["energyStartsAtZero"] = True
             return sample
 
         raw = self.driver.get()

@@ -80,6 +80,8 @@
 .app-download-card .secondary-button{margin-top:auto}
 .brand-icon{background:none;overflow:hidden}
 .brand-icon img,.topbar-app-icon{display:block;border-radius:10px}
+.time-mode-toggle{display:inline-flex;align-items:center;gap:2px;padding:2px;background:#eef2f8;border:1px solid #dfe6f0;border-radius:8px}.time-mode-toggle button{border:0;border-radius:6px;background:transparent;color:#637189;padding:5px 9px;font-size:11px;font-weight:720;cursor:pointer}.time-mode-toggle button[aria-pressed="true"]{background:#fff;color:#315bd8;box-shadow:0 1px 4px #1b2b4930}.time-mode-toggle button:focus-visible{outline:2px solid #5279e8;outline-offset:2px}
+@media(max-width:800px){.topbar{display:flex;height:48px;padding:0 16px}.topbar-identity{display:none}.topbar-right{width:100%;justify-content:flex-end;gap:13px}}
 .help-example{margin-bottom:18px}
 .tag-swap-notice .secondary-button{margin-top:9px;min-height:32px}
 .status-content .notice a{text-decoration:underline;font-weight:700}

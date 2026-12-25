@@ -9,12 +9,22 @@ APP = Path(__file__).resolve().parents[1] / "overlay/opt/battery-tag-interface/a
 sys.path.insert(0, str(APP))
 
 import server
+from battery_cache import LastBatteryCache
 from boot_tag import BootTagGuard
+from pcsc import PcscError
 from settings import SettingsStore
 from write_queue import WriteQueue
 
 
 class UiApiTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        cache = patch.object(server, "LAST_BATTERY",
+                             LastBatteryCache(Path(temp.name) / "last-battery.json"))
+        cache.start()
+        self.addCleanup(cache.stop)
+
     def test_record_write_uses_free_slot_immediately(self):
         record = {"sn": "A0025", "fu": "2612241230", "cc": 0, "n": 0, "u": []}
         desired = {**record, "n": 1}
@@ -94,6 +104,58 @@ class UiApiTests(unittest.TestCase):
             physical_write.assert_called_once()
             self.assertEqual(physical_write.call_args.args[1], desired)
             self.assertEqual(server.WRITE_QUEUE.count(), 0)
+
+    def test_queued_write_survives_tag_movement_and_waits_for_same_uid(self):
+        record = {"sn": "A0025", "fu": "2612241230", "cc": 0, "n": 0, "u": []}
+        desired = {**record, "n": 1}
+        card = {"uid": "ABCD", "battery": record}
+        with tempfile.TemporaryDirectory() as temp, \
+             patch.object(server, "WRITE_QUEUE", WriteQueue(Path(temp) / "queue.json")), \
+             patch.object(server, "BOOT_TAG", BootTagGuard(Path(temp) / "boot-tag.json")), \
+             patch.object(server, "QUEUE_RETRY_AFTER", 0.0), \
+             patch.object(server.STORE, "get", return_value={"readerSelection": "auto"}), \
+             patch.object(server.systemcore_state, "enabled_status", return_value={"enabled": False}), \
+             patch.object(server.WRITE_LIMITER, "remaining", return_value=0), \
+             patch.object(server.WRITE_LIMITER, "reserve", return_value=1), \
+             patch.object(server, "Pcsc") as pcsc, \
+             patch.object(server, "read_battery", return_value=card), \
+             patch.object(server, "write_battery", return_value={"uid": "ABCD", "battery": desired,
+                                                                 "verified": True}) as physical_write:
+            server.WRITE_QUEUE.replace_manual("ABCD", "A0025", desired, "Status")
+            self.assertIsNone(server.process_queued_write(None))
+            self.assertIsNone(server.process_queued_write({"uid": "BBBB", "battery": record}))
+            self.assertEqual(server.WRITE_QUEUE.count(), 1)
+            physical_write.assert_not_called()
+
+            pcsc.return_value.connect.side_effect = PcscError("Reader found, but no card is present")
+            self.assertIsNone(server.process_queued_write(card))
+            self.assertEqual(server.WRITE_QUEUE.count(), 1)
+            physical_write.assert_not_called()
+
+            server.QUEUE_RETRY_AFTER = 0.0
+            pcsc.return_value.connect.side_effect = None
+            pcsc.return_value.connect.return_value = MagicMock()
+            self.assertIsNotNone(server.process_queued_write(card))
+            physical_write.assert_called_once()
+            self.assertEqual(server.WRITE_QUEUE.count(), 0)
+
+    def test_overriding_to_new_tag_replaces_last_record_and_abandons_old_queue(self):
+        old = {"sn": "A0025", "fu": "2612241230", "cc": 0, "n": 0, "u": []}
+        new = {"sn": "B0026", "fu": "2612241231", "cc": 1, "n": 1, "u": []}
+        with tempfile.TemporaryDirectory() as temp, \
+             patch.object(server, "WRITE_QUEUE", WriteQueue(Path(temp) / "queue.json")), \
+             patch.object(server, "BOOT_TAG", BootTagGuard(Path(temp) / "boot-tag.json")), \
+             patch.object(server.STORE, "get", return_value={"readerSelection": "auto"}), \
+             patch.object(server.systemcore_state, "enabled_status", return_value={"enabled": False}), \
+             patch.object(server, "Pcsc") as pcsc, \
+             patch.object(server, "read_battery", return_value={"uid": "BBBB", "battery": new}):
+            server.BOOT_TAG.observe_valid("AAAA", old["sn"])
+            server.LAST_BATTERY.observe({"uid": "AAAA", "battery": old})
+            server.WRITE_QUEUE.replace_manual("AAAA", old["sn"], {**old, "n": 1}, "Status")
+            pcsc.return_value.connect.return_value = MagicMock()
+            server.override_tag("BBBB")
+            self.assertEqual(server.WRITE_QUEUE.count(), 0)
+            self.assertEqual(server.LAST_BATTERY.snapshot(), {"uid": "BBBB", "battery": new})
 
     def test_queued_record_edits_coalesce_without_losing_usage(self):
         record = {"sn": "A0025", "fu": "2612241230", "cc": 0, "n": 0, "u": []}

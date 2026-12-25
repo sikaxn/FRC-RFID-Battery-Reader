@@ -15,6 +15,24 @@ from write_queue import WriteQueue
 
 
 class TrackingTests(unittest.TestCase):
+    def test_manual_energy_counts_first_observed_total_after_disabled_baseline(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tracker = Tracker(Path(temp) / "session.json")
+            card = {"uid": "A1", "battery": {"sn": "A0025", "u": []}}
+            sample = {"protocol": 1, "driverVersion": "1.12.0", "runId": "robot-1",
+                      "energyStartsAtZero": True}
+            tracker.accept_driver({**sample, "seq": 1, "energyKj": 2.0}, False, "1.12.0")
+            tracker.accept_driver({**sample, "seq": 2, "energyKj": 5.0}, True, "1.12.0")
+            tracker.observe(card, True, True, True, "2612241230")
+            self.assertEqual(tracker.status(True)["sessionEnergyKj"], 3.0)
+            tracker.accept_driver({**sample, "seq": 3, "energyKj": 7.0}, True, "1.12.0")
+            self.assertEqual(tracker.status(True)["sessionEnergyKj"], 5.0)
+
+            second = Tracker(Path(temp) / "second.json")
+            second.observe(card, True, True, True, "2612241230")
+            second.accept_driver({**sample, "seq": 1, "energyKj": 4.0}, True, "1.12.0")
+            self.assertEqual(second.status(True)["sessionEnergyKj"], 4.0)
+
     def test_driver_version_mismatch_is_reported_until_matching_sample(self):
         with tempfile.TemporaryDirectory() as temp:
             tracker = Tracker(Path(temp) / "session.json")

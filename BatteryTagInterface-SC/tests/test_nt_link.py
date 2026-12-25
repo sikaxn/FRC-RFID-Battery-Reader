@@ -81,14 +81,26 @@ class NtLinkTests(unittest.TestCase):
             self.assertEqual(topics["/BatteryTracker/Session/Id"].get(), 7)
             self.assertEqual(topics["/BatteryTracker/Session/EnergyKj"].get(), -1)
             self.assertEqual(json.loads(topics["/BatteryTracker/State"].get())["uid"], "A1B2")
+            link.publish_state({"protocol": 1, "version": "1.8.0",
+                                "tagPresent": False, "lastKnown": True,
+                                "readerUid": None, "uid": "A1B2",
+                                "battery": {"sn": "5516-003", "fu": "2612241230",
+                                            "cc": 4, "n": 0, "u": []},
+                                "service": {}})
+            self.assertFalse(topics["/BatteryTracker/Tag/Present"].get())
+            self.assertTrue(topics["/BatteryTracker/Tag/LastKnown"].get())
+            self.assertEqual(topics["/BatteryTracker/Tag/SerialNumber"].get(), "5516-003")
+            self.assertEqual(topics["/BatteryTracker/Tag/ReaderUID"].get(), "")
 
             for name, value in (("Version", "1.8.0"), ("RunId", "robot-1"),
                                 ("VoltageV", 12.6), ("PowerW", -1),
-                                ("EnergyKj", 2.5), ("Sequence", 1)):
+                                ("EnergyKj", 2.5), ("EnergyStartsAtZero", True),
+                                ("Sequence", 1)):
                 topics[f"/BatteryTracker/Driver/{name}"].set(value)
             self.assertEqual(link.read_driver(), {"protocol": 1, "driverVersion": "1.8.0",
                                                   "runId": "robot-1", "seq": 1,
-                                                  "voltageV": 12.6, "energyKj": 2.5})
+                                                  "voltageV": 12.6, "energyKj": 2.5,
+                                                  "energyStartsAtZero": True})
             self.assertIsNone(link.read_driver())
             topics["/BatteryTracker/Driver"].set('{"protocol":1,"driverVersion":"custom","runId":"custom-1","seq":1}')
             self.assertEqual(link.read_driver()["runId"], "custom-1")

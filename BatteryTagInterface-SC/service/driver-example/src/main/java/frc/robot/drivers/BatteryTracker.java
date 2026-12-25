@@ -3,6 +3,7 @@ package frc.robot.drivers;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.util.UUID;
+import org.wpilib.networktables.BooleanPublisher;
 import org.wpilib.networktables.BooleanSubscriber;
 import org.wpilib.networktables.DoublePublisher;
 import org.wpilib.networktables.DoubleSubscriber;
@@ -14,9 +15,10 @@ import org.wpilib.networktables.StringSubscriber;
 
 /** Optional robot client for the Battery Tracker service on SystemCore. */
 public final class BatteryTracker implements AutoCloseable {
-  public static final String DRIVER_VERSION = "1.11.2";
+  public static final String DRIVER_VERSION = "1.12.0";
 
-  public record Snapshot(boolean tagPresent, String serial, String firstUse,
+  public record Snapshot(boolean tagPresent, boolean lastKnown, String readerUid,
+      String serial, String firstUse,
       int chargeCycles, int statusCode, Integer sessionId,
       Double sessionEnergyKj, boolean pendingWrite) {}
 
@@ -25,6 +27,8 @@ public final class BatteryTracker implements AutoCloseable {
   private final IntegerSubscriber serviceProtocol;
   private final StringSubscriber legacyState;
   private final BooleanSubscriber tagPresent;
+  private final BooleanSubscriber lastKnown;
+  private final StringSubscriber readerUid;
   private final StringSubscriber serial;
   private final StringSubscriber firstUse;
   private final IntegerSubscriber chargeCycles;
@@ -38,6 +42,7 @@ public final class BatteryTracker implements AutoCloseable {
   private final DoublePublisher driverVoltage;
   private final DoublePublisher driverPower;
   private final DoublePublisher driverEnergy;
+  private final BooleanPublisher driverEnergyStartsAtZero;
   private final StringPublisher jsonDriver;
   private final boolean useJsonDriver;
   private final String runId = UUID.randomUUID().toString();
@@ -45,6 +50,7 @@ public final class BatteryTracker implements AutoCloseable {
   private long lastPublishNs = 0;
   private Double powerWatts;
   private Double cumulativeEnergyKj;
+  private boolean manualEnergyMode;
 
   public BatteryTracker() {
     this(false);
@@ -59,6 +65,8 @@ public final class BatteryTracker implements AutoCloseable {
     serviceProtocol = instance.getIntegerTopic("/BatteryTracker/Service/Protocol").subscribe(-1);
     legacyState = instance.getStringTopic("/BatteryTracker/State").subscribe("");
     tagPresent = instance.getBooleanTopic("/BatteryTracker/Tag/Present").subscribe(false);
+    lastKnown = instance.getBooleanTopic("/BatteryTracker/Tag/LastKnown").subscribe(false);
+    readerUid = instance.getStringTopic("/BatteryTracker/Tag/ReaderUID").subscribe("");
     serial = instance.getStringTopic("/BatteryTracker/Tag/SerialNumber").subscribe("");
     firstUse = instance.getStringTopic("/BatteryTracker/Tag/FirstUseUtc").subscribe("");
     chargeCycles = instance.getIntegerTopic("/BatteryTracker/Tag/ChargeCycles").subscribe(-1);
@@ -72,6 +80,7 @@ public final class BatteryTracker implements AutoCloseable {
     driverVoltage = instance.getDoubleTopic("/BatteryTracker/Driver/VoltageV").publish();
     driverPower = instance.getDoubleTopic("/BatteryTracker/Driver/PowerW").publish();
     driverEnergy = instance.getDoubleTopic("/BatteryTracker/Driver/EnergyKj").publish();
+    driverEnergyStartsAtZero = instance.getBooleanTopic("/BatteryTracker/Driver/EnergyStartsAtZero").publish();
     jsonDriver = instance.getStringTopic("/BatteryTracker/Driver").publish();
   }
 
@@ -82,6 +91,7 @@ public final class BatteryTracker implements AutoCloseable {
     lastPublishNs = now;
     requireServiceVersion();
     double measuredVoltage = Double.isFinite(voltageV) && voltageV > 0 ? voltageV : -1;
+    double reportedEnergyKj = cumulativeEnergyKj == null ? -1.0 : cumulativeEnergyKj;
     if (useJsonDriver) {
       JsonObject sample = new JsonObject();
       sample.addProperty("protocol", 1);
@@ -90,7 +100,8 @@ public final class BatteryTracker implements AutoCloseable {
       sample.addProperty("seq", ++sequence);
       if (measuredVoltage >= 0) sample.addProperty("voltageV", measuredVoltage);
       if (powerWatts != null) sample.addProperty("powerW", powerWatts);
-      if (cumulativeEnergyKj != null) sample.addProperty("energyKj", cumulativeEnergyKj);
+      if (reportedEnergyKj >= 0) sample.addProperty("energyKj", reportedEnergyKj);
+      if (manualEnergyMode) sample.addProperty("energyStartsAtZero", true);
       jsonDriver.set(sample.toString());
     } else {
       // Sequence is the commit marker. Publish it after every measurement.
@@ -98,7 +109,8 @@ public final class BatteryTracker implements AutoCloseable {
       driverRunId.set(runId);
       driverVoltage.set(measuredVoltage);
       driverPower.set(powerWatts == null ? -1 : powerWatts);
-      driverEnergy.set(cumulativeEnergyKj == null ? -1 : cumulativeEnergyKj);
+      driverEnergy.set(reportedEnergyKj);
+      driverEnergyStartsAtZero.set(manualEnergyMode);
       driverSequence.set(++sequence);
     }
   }
@@ -111,6 +123,22 @@ public final class BatteryTracker implements AutoCloseable {
   /** Optional cumulative energy since this robot program started. Pass null if unavailable. */
   public void setCumulativeEnergyKj(Double value) {
     cumulativeEnergyKj = validMeasurement(value);
+    manualEnergyMode = false;
+  }
+
+  /** Add a measured energy increment in kJ, such as joules / 1000 from a subsystem.
+   * The first call starts a zero-based cumulative counter for this robot run.
+   * Call this only for measured usage; never add a fixed value every periodic tick.
+   */
+  public void addManualEnergyKj(double incrementKj) {
+    validMeasurement(incrementKj);
+    if (cumulativeEnergyKj == null) {
+      cumulativeEnergyKj = 0.0;
+      manualEnergyMode = true;
+    }
+    double next = cumulativeEnergyKj + incrementKj;
+    if (!Double.isFinite(next)) throw new IllegalArgumentException("Energy total is too large");
+    cumulativeEnergyKj = next;
   }
 
   private static Double validMeasurement(Double value) {
@@ -129,7 +157,8 @@ public final class BatteryTracker implements AutoCloseable {
     requireServiceVersion();
     long id = sessionId.get();
     double energy = sessionEnergyKj.get();
-    return new Snapshot(tagPresent.get(), serial.get(), firstUse.get(),
+    return new Snapshot(tagPresent.get(), lastKnown.get(), readerUid.get(),
+        serial.get(), firstUse.get(),
         (int) chargeCycles.get(), (int) statusCode.get(),
         id < 0 ? null : (int) id, energy < 0 ? null : energy, pendingWrite.get());
   }
@@ -161,6 +190,7 @@ public final class BatteryTracker implements AutoCloseable {
   @Override
   public void close() {
     jsonDriver.close();
+    driverEnergyStartsAtZero.close();
     driverEnergy.close();
     driverPower.close();
     driverVoltage.close();
@@ -175,6 +205,8 @@ public final class BatteryTracker implements AutoCloseable {
     firstUse.close();
     serial.close();
     tagPresent.close();
+    readerUid.close();
+    lastKnown.close();
     legacyState.close();
     serviceProtocol.close();
     serviceVersion.close();

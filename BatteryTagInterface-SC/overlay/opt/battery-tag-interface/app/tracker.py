@@ -56,6 +56,9 @@ class Tracker:
         self._driver_sequence = -1
         self._driver_voltage = None
         self._driver_power = None
+        self._driver_energy_total = None
+        self._driver_zero_origin = False
+        self._driver_disabled_energy = None
         self._energy_data_available = False
         self._driver_reported_version = None
         self._driver_version_mismatch = False
@@ -122,6 +125,9 @@ class Tracker:
         voltage = measurement(data.get("voltageV"), "voltageV")
         power = measurement(data.get("powerW"), "powerW")
         energy = measurement(data.get("energyKj"), "energyKj")
+        zero_origin = data.get("energyStartsAtZero", False)
+        if type(zero_origin) is not bool:
+            raise ValueError("energyStartsAtZero must be a boolean")
         now = monotonic()
         with self.lock:
             if run_id == self._driver_run_id and sequence <= self._driver_sequence:
@@ -133,6 +139,10 @@ class Tracker:
             self._driver_last_seen = now
             self._driver_voltage = voltage
             self._driver_power = power
+            self._driver_energy_total = energy
+            self._driver_zero_origin = zero_origin
+            if enabled is False and energy is not None:
+                self._driver_disabled_energy = (run_id, energy)
             self._energy_data_available = power is not None or energy is not None
             session = self.session
             if (session is not None and session["pending"] and enabled is True
@@ -144,6 +154,11 @@ class Tracker:
                     session["minimumVoltageV"] = min(current, voltage) if current else voltage
                 if energy is not None:
                     if session.get("driverRunId") != run_id:
+                        baseline = energy
+                        if zero_origin:
+                            disabled = self._driver_disabled_energy
+                            baseline = disabled[1] if disabled and disabled[0] == run_id else 0.0
+                        session["energyKj"] += max(0.0, energy - baseline)
                         session["driverRunId"] = run_id
                         session["driverEnergyLast"] = energy
                     else:
@@ -207,6 +222,17 @@ class Tracker:
                                     "bootId": self.boot_id, "hasEnabled": enabled is True,
                                     "driverRunId": None, "driverEnergyLast": None,
                                     "energyMeasured": False}
+                    if (enabled is True and self._driver_zero_origin
+                            and self._driver_energy_total is not None
+                            and self._driver_last_seen is not None
+                            and monotonic() - self._driver_last_seen <= DRIVER_TIMEOUT):
+                        disabled = self._driver_disabled_energy
+                        baseline = (disabled[1] if disabled and
+                                    disabled[0] == self._driver_run_id else 0.0)
+                        self.session["energyKj"] = max(0.0, self._driver_energy_total - baseline)
+                        self.session["driverRunId"] = self._driver_run_id
+                        self.session["driverEnergyLast"] = self._driver_energy_total
+                        self.session["energyMeasured"] = True
                     self._save(force=True)
                 elif self.session and enabled is True:
                     if not self.session["pending"]:

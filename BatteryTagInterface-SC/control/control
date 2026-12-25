@@ -1,5 +1,5 @@
 Package: battery-tag-interface
-Version: 1.11.2
+Version: 1.12.0
 Description: Battery Tracker for Systemcore
 Section: robotics
 Priority: optional

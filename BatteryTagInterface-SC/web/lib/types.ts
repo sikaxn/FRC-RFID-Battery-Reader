@@ -7,6 +7,7 @@ export type BatteryRead = {
   text: string | null;
   userAreaHex: string;
 };
+export type LastBattery = { uid: string | null; battery: BatteryRecord | null };
 export type ReaderStatus = {
   readers: string[];
   cardPresent: boolean;
@@ -55,11 +56,24 @@ export type Settings = { readerSelection: string; verifyWrites: boolean; logging
 export type SettingsResponse = { settings: Settings; capabilities: Record<string, boolean> };
 
 export const batteryStatusNames = ["Normal", "Practice", "Scrap", "Other"];
+export type TimeMode = "utc" | "local";
 
-export function formatBatteryTime(value: string | null | undefined): string {
+export function formatBatteryTime(value: string | null | undefined, mode: TimeMode = "utc"): string {
   if (!value || value === "0000000000") return "Time untrusted";
   if (!/^\d{10}$/.test(value)) return value;
   const year = 2000 + Number(value.slice(0, 2));
   const date = new Date(Date.UTC(year, Number(value.slice(2, 4)) - 1, Number(value.slice(4, 6)), Number(value.slice(6, 8)), Number(value.slice(8, 10))));
-  return Number.isNaN(date.valueOf()) ? value : `${date.toLocaleString("en-US", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" })} UTC`;
+  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString("en-US", {
+    ...(mode === "utc" ? { timeZone: "UTC" } : {}),
+    year: "numeric", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  });
+}
+
+export function formatClockTime(value: Date | string, mode: TimeMode): string {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.valueOf()) ? String(value) : date.toLocaleTimeString(undefined, {
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+    ...(mode === "utc" ? { timeZone: "UTC" } : {}),
+  });
 }

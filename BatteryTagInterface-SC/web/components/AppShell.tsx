@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Activity, ArrowUpRight, CircleHelp, Settings2, Tag, Wrench } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { getJson } from "@/lib/api";
+import { useTimeDisplay } from "@/lib/time-display";
 import type { ServiceStatus } from "@/lib/types";
 
 const navigation = [
@@ -20,6 +21,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [service, setService] = useState<ServiceStatus | null>(null);
   const [reachable, setReachable] = useState(false);
+  const { mode, setMode } = useTimeDisplay();
 
   useEffect(() => {
     let active = true;
@@ -64,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="main-column">
         <header className="topbar">
           <div className="topbar-identity"><Image className="topbar-app-icon" src="/app-icon.png" width={28} height={28} alt="" unoptimized /><span>Battery Tracker</span></div>
-          <div className="topbar-right"><span className={`topbar-indicator ${reachable ? "online" : "offline"}`}>{reachable ? "Live" : "Offline"}</span><a href="http://172.26.0.1/system" target="_blank" rel="noreferrer" title="Open SystemCore console"><CircleHelp size={18}/></a></div>
+          <div className="topbar-right"><div className="time-mode-toggle" role="group" aria-label="Displayed time zone"><button type="button" aria-pressed={mode === "utc"} onClick={() => setMode("utc")}>UTC</button><button type="button" aria-pressed={mode === "local"} onClick={() => setMode("local")}>Local</button></div><span className={`topbar-indicator ${reachable ? "online" : "offline"}`}>{reachable ? "Live" : "Offline"}</span><a href="http://172.26.0.1/system" target="_blank" rel="noreferrer" title="Open SystemCore console"><CircleHelp size={18}/></a></div>
         </header>
         <main className={`content ${pathname === "/" ? "status-content" : ""}`}>{children}</main>
         <footer className="page-footer">Battery Tracker <span>·</span> SystemCore</footer>

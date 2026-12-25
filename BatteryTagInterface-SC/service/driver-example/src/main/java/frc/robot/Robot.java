@@ -17,11 +17,13 @@ public class Robot extends TimedRobot {
     // a minimum-voltage measurement for each session.
     battery.periodic(RobotController.getBatteryVoltage());
 
-    // If your robot computes total battery power or cumulative energy, call
-    // battery.setPowerWatts(value) or battery.setCumulativeEnergyKj(value).
+    // A subsystem with measured energy can call recordEnergyUsedJoules(deltaJ).
+    // The driver accumulates those manual increments for the service.
     BatteryTracker.Snapshot tag = battery.snapshot();
     telemetry.getEntry("ServiceConnected").setBoolean(battery.isConnected());
     telemetry.getEntry("TagPresent").setBoolean(tag.tagPresent());
+    telemetry.getEntry("LastKnownBattery").setBoolean(tag.lastKnown());
+    telemetry.getEntry("ReaderUID").setString(tag.readerUid());
     telemetry.getEntry("SerialNumber").setString(tag.serial());
     telemetry.getEntry("FirstUse").setString(tag.firstUse());
     telemetry.getEntry("ChargeCycles").setDouble(tag.chargeCycles());
@@ -29,6 +31,15 @@ public class Robot extends TimedRobot {
     telemetry.getEntry("SessionId").setDouble(tag.sessionId() == null ? -1 : tag.sessionId());
     telemetry.getEntry("SessionEnergyKj").setDouble(tag.sessionEnergyKj() == null ? 0 : tag.sessionEnergyKj());
     telemetry.getEntry("PendingWrite").setBoolean(tag.pendingWrite());
+  }
+
+  /** Call when another part of robot code has measured an energy increment.
+   * For example, integrate volts × amps × seconds and pass the resulting joules.
+   * Tag data can be last-known while TagPresent is false; this method only
+   * reports measurements and does not write a tag.
+   */
+  public void recordEnergyUsedJoules(double joules) {
+    battery.addManualEnergyKj(joules / 1000.0);
   }
 
   @Override
