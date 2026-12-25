@@ -30,12 +30,13 @@ class RuntimeStatus:
                                      "level": level, "message": message, "component": component})
             self._next_id += 1
 
-    def observe(self, key: str, value, message: str | None, component: str = "system"):
+    def observe(self, key: str, value, message: str | None,
+                component: str = "system", level: str = "info"):
         with self._lock:
             previous = self._observed.get(key, object())
             self._observed[key] = value
         if previous != value and message:
-            self.event("info", message, component)
+            self.event(level, message, component)
 
     def authentication_failure(self, error: Exception):
         with self._lock:

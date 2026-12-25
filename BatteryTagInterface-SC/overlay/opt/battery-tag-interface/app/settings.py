@@ -7,7 +7,8 @@ from pathlib import Path
 from threading import Lock
 
 DEFAULTS = {"readerSelection": "auto", "verifyWrites": True, "logging": "normal",
-            "operatingMode": "management", "writeOnDisable": True}
+            "operatingMode": "management", "writeOnDisable": True,
+            "writeOnBoot": False, "enforceDriverVersion": True}
 SETTINGS_PATH = Path(os.environ.get("BATTERY_TAG_SETTINGS_PATH", "/var/lib/battery-tag-interface/settings.json"))
 
 
@@ -40,6 +41,10 @@ class SettingsStore:
             raise ValueError("operatingMode must be management or automatic")
         if not isinstance(data["writeOnDisable"], bool):
             raise ValueError("writeOnDisable must be a boolean")
+        if not isinstance(data["writeOnBoot"], bool):
+            raise ValueError("writeOnBoot must be a boolean")
+        if not isinstance(data["enforceDriverVersion"], bool):
+            raise ValueError("enforceDriverVersion must be a boolean")
         return {key: data[key] for key in DEFAULTS}
 
     def get(self) -> dict:

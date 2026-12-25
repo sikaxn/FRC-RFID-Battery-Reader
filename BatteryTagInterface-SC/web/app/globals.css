@@ -60,3 +60,40 @@
 @media(min-width:1280px){.status-content .signal-grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(min-width:801px){.status-content .page-heading p{display:none}.status-content .page-heading{margin-bottom:6px}.status-content .hero-card{padding-top:8px}.status-content .hero-main{padding:4px 2px 5px}.status-content .metric{padding:4px 12px 5px}.status-content .section-heading{margin:8px 0 6px}}
 .status-content .notice{padding:7px 10px;margin-bottom:7px}
+
+/* Each Battery Tag column flows independently, so usage follows the summary. */
+.tag-layout{grid-template-areas:none;align-items:start}
+.tag-column{display:grid;align-content:start;gap:14px;min-width:0}
+.tag-summary,.tag-history,.tag-status,.tag-help{grid-area:auto}
+.boot-write-switch{margin-top:14px}
+.boot-write-switch>div{min-width:0}
+@media(max-width:1100px){.tag-layout{grid-template-columns:1fr}}
+
+.app-download-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.app-download-card{display:flex;flex-direction:column;align-items:flex-start;min-height:225px;padding:25px}
+.app-download-card .download-icon{display:grid;place-items:center;width:45px;height:45px;border-radius:11px;background:#eaf0ff;color:#345bc4;margin-bottom:19px}
+.app-download-card h2{font-size:18px;margin-bottom:8px}
+.app-download-card p{font-size:12px;line-height:1.5;color:#78879c;margin:0 0 22px}
+.app-download-card .secondary-button{margin-top:auto}
+.brand-icon{background:none;overflow:hidden}
+.brand-icon img,.topbar-app-icon{display:block;border-radius:10px}
+.help-example{margin-bottom:18px}
+.tag-swap-notice .secondary-button{margin-top:9px;min-height:32px}
+.status-content .notice a{text-decoration:underline;font-weight:700}
+.help-example .panel-description{max-width:700px;margin-bottom:15px}
+.help-heading{margin:22px 0 12px}
+.help-resources{margin-top:18px}
+.help-link-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.help-link-list a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;border:1px solid var(--line);border-radius:8px;color:#36537f;font-size:12px;font-weight:650}
+.help-link-list a:hover{background:#f2f6ff;border-color:#c6d5ee}
+.help-link-list>div{padding:11px 13px;border:1px solid var(--line);border-radius:8px}
+.help-link-list>div strong,.help-link-list>div span{display:block;font-size:12px}
+.help-link-list>div span{color:#8592a5;margin-top:3px}
+.help-actions{display:flex;flex-wrap:wrap;gap:9px}
+.help-doc{display:grid;gap:14px}
+.help-doc p{font-size:12px;line-height:1.6;margin:0 0 12px}
+.help-doc p:last-child{margin-bottom:0}
+.help-doc code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:#eef2f8;border-radius:4px;padding:1px 4px}
+.help-doc pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#14223b;color:#eef4ff;border-radius:8px;padding:14px;font-size:11px;line-height:1.6;margin:8px 0 14px}
+@media(max-width:640px){.help-link-list{grid-template-columns:1fr}}
+@media(max-width:800px){.app-download-grid{grid-template-columns:1fr}}

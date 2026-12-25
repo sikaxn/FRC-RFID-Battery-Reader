@@ -38,8 +38,10 @@ by the existing Python service. There is no Node.js process on SystemCore.
 - **Tag Maintenance** initializes tags, edits battery records and usage history,
   records manual usage, exports and restores JSON backups, and verifies a
   read-back. Raw NDEF and user-area diagnostics are collapsed under Advanced.
-- **Settings** saves operating mode, write-on-disable strategy, reader selection,
-  read-back verification, and logging. Other write triggers are planned.
+- **Settings** saves operating mode, optional boot and disable writes, reader
+  selection, read-back verification, and logging. Other write triggers are planned.
+- **Help** links the phone apps and legacy tag references and downloads the
+  bundled WPILib robot example ZIP.
 
 For raw NDEF writing, enter a complete NDEF message in hexadecimal without the
 TLV wrapper. The service adds the NDEF TLV and terminator.
@@ -61,10 +63,20 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
   is unavailable. Writes are serialized and read-back verification is on by
   default. A shared, persistent limiter permits one tag write operation every
   10 seconds, including initialization, manual, raw, and automatic writes.
-  Battery record edits and automatic usage are queued per tag UID while waiting;
-  newer edits merge into the desired record and only that record is written.
+  A free write slot is used immediately. Battery record edits and automatic
+  usage are queued per tag UID when another write used the slot; newer edits
+  merge into the desired record and only that record is written.
   Initialization and raw NDEF actions wait for a write slot. A queued write or
   more than five write attempts in a rolling minute shows a Status warning.
+- Every non-initialization write validates the current card as a battery tag.
+  The first valid tag seen in each SystemCore boot becomes the active UID.
+  Swapping to another UID blocks writes until the user explicitly overrides it
+  on Battery Tag. Initialization can prepare a compatible blank tag and makes
+  it active. The active UID persists across service restarts in the same boot.
+- Optional **write record upon boot** follows the original ESP32 flow: after
+  detecting a tag with the robot disabled, the service writes a zeroed robot
+  usage entry. A later disable write updates that same entry. It is off by
+  default and still uses the shared 10-second write limit.
 
 ## SystemCore status and time
 
@@ -84,6 +96,12 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
 The WPILib example in `service/README.md` is copied under `service/`. It uses
 the local NetworkTables server on port 6810 to exchange state and optional
 voltage, power, or cumulative energy measurements with the Python service.
+The bundled robot driver and service check exact version equality in both
+directions; the Status page reports a mismatch and ignores incompatible
+measurements. Teams using a custom NT client can disable service-side version
+enforcement in Settings.
+[`service/NETWORKTABLES.md`](service/NETWORKTABLES.md) documents the topics for
+teams writing their own client, and Help serves the same guide.
 
 Status and Tag Maintenance refresh these signals every three seconds. Failed reads report
 `null` rather than incorrectly treating an unavailable source as disabled or
@@ -124,9 +142,10 @@ cd .\BatteryTagInterface-SC
 `SDK_DIR` set if the SDK is elsewhere. The cross build downloads pinned
 PC/SC-Lite and CCID source archives into the ignored
 `build/vendor/` cache, verifies their SHA-256 hashes, compiles them with the SDK,
-and produces `dist/battery-tag-interface_1.6.0_aarch64.ipk` locally. The build
+and produces `dist/battery-tag-interface_1.8.0_aarch64.ipk` locally. The build
 also stages RobotPy NTCore's Python 3.13 ARM64 wheels under the package's
-private directory.
+private directory. It bundles `service/driver-example` as a ZIP served from
+Help, omitting local Gradle build output.
 
 Install the IPK in the SystemCore Package Manager or with `sudo opkg install`
 on the target.

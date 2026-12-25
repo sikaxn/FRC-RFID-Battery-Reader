@@ -48,7 +48,7 @@ wpi.java.runSimWithDebugJni = false
 // Set this to true to enable desktop support.
 def includeDesktopSupport = false
 
-// Battery Tracker uses NTCore and Gson for its small JSON exchange.
+// Battery Tracker uses typed NTCore topics. Gson supports optional JSON driver samples.
 dependencies {
     annotationProcessor wpi.java.deps.wpilibAnnotations()
     implementation wpi.java.deps.wpilib()

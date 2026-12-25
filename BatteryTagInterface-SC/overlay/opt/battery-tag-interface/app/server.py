@@ -13,6 +13,7 @@ from time import monotonic, sleep
 from urllib.parse import unquote, urlparse
 
 from battery import add_usage, normalize, timestamp, upsert_robot_usage
+from boot_tag import BootTagGuard, TagSwappedError
 from ndef import (initialize_classic_1k, parse_text_record, read_user_area,
                   text_record, uid, unwrap_ndef_tlv, wrap_raw_ndef,
                   write_user_area)
@@ -20,7 +21,7 @@ from nt_link import NtLink
 from pcsc import Pcsc, PcscError
 from runtime import RuntimeStatus
 from settings import STORE
-from tracker import Tracker
+from tracker import DriverVersionMismatch, Tracker
 from write_limit import WriteLimiter, WriteRateLimited
 from write_queue import WriteQueue
 import systemcore_state
@@ -33,26 +34,36 @@ RUNTIME = RuntimeStatus()
 TRACKER = Tracker()
 WRITE_LIMITER = WriteLimiter()
 WRITE_QUEUE = WriteQueue()
+BOOT_TAG = BootTagGuard()
 QUEUE_RETRY_AFTER = 0.0
 
 
 class ApiError(Exception):
-    def __init__(self, message: str, status: int):
+    def __init__(self, message: str, status: int, code: str | None = None):
         super().__init__(message)
         self.status = status
+        self.code = code
+
+
+class BatteryTagFormatError(ValueError):
+    """A card is present, but it is not an initialized battery tag."""
+
+
+INVALID_TAG_MESSAGE = ("This tag has no readable battery record. Inspect it in Tag "
+                       "Maintenance; a compatible MIFARE Classic 1K tag may need initialization")
 
 
 def trusted_timestamp() -> str:
     return timestamp() if systemcore_state.clock_status()["valid"] is True else "0000000000"
 
 
-def manual_write_allowed():
+def manual_write_allowed(allow_pending: bool = False):
     enabled = systemcore_state.enabled_status()["enabled"]
     if enabled is True:
         raise ApiError("Tag editing is locked while the robot is enabled", 409)
     if enabled is None:
         raise ApiError("Robot enable state is unavailable; tag editing is locked", 503)
-    if STORE.get()["operatingMode"] == "automatic" and TRACKER.pending():
+    if not allow_pending and STORE.get()["operatingMode"] == "automatic" and TRACKER.pending():
         raise ApiError("Automatic usage is pending; wait for its tag write before editing", 409)
 
 
@@ -79,10 +90,13 @@ def operation(fn, action: str | None = None, automatic: bool = False):
     started = False
     try:
         if action and not automatic:
-            manual_write_allowed()
+            manual_write_allowed(allow_pending=action == "Tag initialization")
         reader = STORE.get()["readerSelection"]
         card = Pcsc().connect(None if reader == "auto" else reader)
         try:
+            if action and action != "Tag initialization":
+                valid = read_known_battery(card)
+                BOOT_TAG.require(valid["uid"])
             if action:
                 note_write_rate(WRITE_LIMITER.reserve())
                 RUNTIME.begin_write(action)
@@ -92,9 +106,11 @@ def operation(fn, action: str | None = None, automatic: bool = False):
             card.close()
         if started:
             RUNTIME.finish_write(action)
+            if isinstance(result, dict) and result.get("uid") and result.get("battery"):
+                BOOT_TAG.update_serial(result["uid"], result["battery"]["sn"])
         return result
     except Exception as exc:
-        if "authenticate" in str(exc).lower():
+        if "authenticate" in str(exc).lower() or "authenticate" in str(exc.__cause__).lower():
             RUNTIME.authentication_failure(exc)
         if started:
             RUNTIME.finish_write(action, exc)
@@ -111,23 +127,59 @@ def read_ndef(card) -> dict:
 
 
 def read_battery(card) -> dict:
-    result = read_ndef(card)
-    if result["text"] is None:
-        raise ValueError("Tag contains NDEF but not a Text battery record")
-    data = json.loads(result["text"])
-    if not isinstance(data, dict):
-        raise ValueError("Battery record must be a JSON object")
-    result["battery"] = normalize(data)
+    try:
+        result = read_ndef(card)
+    except PcscError as exc:
+        if str(exc).startswith("APDU failed: SW="):
+            raise BatteryTagFormatError(INVALID_TAG_MESSAGE) from exc
+        raise
+    except RuntimeError as exc:
+        if "authenticate" in str(exc).lower():
+            raise BatteryTagFormatError(INVALID_TAG_MESSAGE) from exc
+        raise
+    except ValueError as exc:
+        raise BatteryTagFormatError(INVALID_TAG_MESSAGE) from exc
+    try:
+        data = json.loads(result["text"]) if result["text"] is not None else None
+        if not isinstance(data, dict) or not {"sn", "fu", "cc", "n", "u"} <= data.keys():
+            raise ValueError("Missing battery fields")
+        if (not isinstance(data["sn"], str) or not 1 <= len(data["sn"].strip()) <= 64
+                or not isinstance(data["fu"], str) or not re.fullmatch(r"\d{10}", data["fu"])
+                or type(data["cc"]) is not int or data["cc"] < 0
+                or type(data["n"]) is not int or data["n"] not in range(4)
+                or not isinstance(data["u"], list)):
+            raise ValueError("Invalid battery fields")
+        for entry in data["u"]:
+            if (not isinstance(entry, dict) or not {"i", "t", "d", "e", "v"} <= entry.keys()
+                    or type(entry["i"]) is not int or entry["i"] < 1
+                    or not isinstance(entry["t"], str) or not re.fullmatch(r"\d{10}", entry["t"])
+                    or type(entry["d"]) is not int or entry["d"] not in (0, 1, 2)
+                    or type(entry["e"]) is not int or entry["e"] < 0
+                    or isinstance(entry["v"], bool) or not isinstance(entry["v"], (int, float))
+                    or not math.isfinite(entry["v"]) or entry["v"] < 0):
+                raise ValueError("Invalid battery usage")
+        result["battery"] = normalize(data)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise BatteryTagFormatError(INVALID_TAG_MESSAGE) from exc
     return result
 
 
-def write_battery(card, record, automatic: bool = False) -> dict:
+def read_known_battery(card) -> dict:
+    result = read_battery(card)
+    BOOT_TAG.observe_valid(result["uid"], result["battery"]["sn"])
+    return result
+
+
+def write_battery(card, record, automatic: bool = False,
+                  allow_pending: bool = False) -> dict:
     if not automatic:
-        manual_write_allowed()
+        manual_write_allowed(allow_pending=allow_pending)
     if not isinstance(record, dict) or not str(record.get("sn", "")).strip():
         raise ValueError("Battery record needs a serial number")
     record = normalize(record)
     card_uid = uid(card)
+    if not allow_pending:
+        BOOT_TAG.require(card_uid)
     message = text_record(json.dumps(record, separators=(",", ":"), ensure_ascii=False))
     write_user_area(card, wrap_raw_ndef(message))
     verify = STORE.get()["verifyWrites"]
@@ -143,6 +195,7 @@ def write_raw(card, message: bytes) -> dict:
     if not message:
         raise ValueError("NDEF message cannot be empty")
     card_uid = uid(card)
+    BOOT_TAG.require(card_uid)
     write_user_area(card, wrap_raw_ndef(message))
     verify = STORE.get()["verifyWrites"]
     if verify:
@@ -162,6 +215,7 @@ def reader_status() -> dict:
             card_uid = operation(uid)
         except Exception as exc:
             error = str(exc)
+    BOOT_TAG.observe_uid(card_uid)
     RUNTIME.observe("tag", card_uid,
                     f"Battery tag {card_uid} detected" if card_uid else "Battery tag removed", "tag")
     return {"readers": readers, "cardPresent": card_uid is not None,
@@ -183,12 +237,16 @@ def systemcore_status() -> dict:
 
 
 def service_status() -> dict:
-    automatic = STORE.get()["operatingMode"] == "automatic"
+    settings = STORE.get()
+    automatic = settings["operatingMode"] == "automatic"
     count = WRITE_LIMITER.count_last_minute()
     note_write_rate(count)
     queued = WRITE_QUEUE.count()
     tracker_status = TRACKER.status(automatic)
-    return {**RUNTIME.snapshot(VERSION), **tracker_status,
+    if not settings["enforceDriverVersion"]:
+        tracker_status["driverVersionMismatch"] = False
+    return {**RUNTIME.snapshot(VERSION), **tracker_status, **BOOT_TAG.status(),
+            "driverExpectedVersion": VERSION,
             "automaticPendingWrite": tracker_status["pendingWrite"],
             "pendingWrite": tracker_status["pendingWrite"] or queued > 0,
             "queuedWrite": queued > 0, "queuedCount": queued,
@@ -197,7 +255,7 @@ def service_status() -> dict:
 
 
 def queue_record(build_record, action: str) -> dict:
-    """Coalesce manual record edits without consuming a physical write slot."""
+    """Write now when a slot is free; otherwise retain the latest record."""
     if not NFC_LOCK.acquire(timeout=10.0):
         raise ApiError("Reader is busy; retry after the current operation", 409)
     try:
@@ -205,7 +263,8 @@ def queue_record(build_record, action: str) -> dict:
         reader = STORE.get()["readerSelection"]
         card = Pcsc().connect(None if reader == "auto" else reader)
         try:
-            present = read_battery(card)
+            present = read_known_battery(card)
+            BOOT_TAG.require(present["uid"])
             previous = WRITE_QUEUE.get(present["uid"])
             base = previous["record"] if previous and previous["record"] else present["battery"]
             desired = normalize(build_record(base))
@@ -213,35 +272,72 @@ def queue_record(build_record, action: str) -> dict:
                 raise ValueError("Battery record needs a serial number")
             WRITE_QUEUE.replace_manual(present["uid"], present["battery"]["sn"],
                                        desired, action)
-            RUNTIME.event("warning", f"{action} queued for battery {desired['sn']}", "tag")
-            return {"uid": present["uid"], "battery": desired, "verified": False,
-                    "queued": True}
+            pending = {"uid": present["uid"], "battery": desired,
+                       "verified": False, "queued": True}
         finally:
             card.close()
     except Exception as exc:
-        if "authenticate" in str(exc).lower():
+        if "authenticate" in str(exc).lower() or "authenticate" in str(exc.__cause__).lower():
             RUNTIME.authentication_failure(exc)
         raise
     finally:
         NFC_LOCK.release()
+    if WRITE_LIMITER.remaining() == 0:
+        applied = process_queued_write(pending, wait_for_lock=True)
+        if applied is not None:
+            return {**applied, "queued": False}
+    RUNTIME.event("warning", f"{action} queued for battery {desired['sn']}", "tag")
+    return pending
 
 
-def process_queued_write(card: dict | None) -> dict | None:
+def override_tag(target_uid: str) -> dict:
+    if systemcore_state.enabled_status()["enabled"] is not False:
+        raise ApiError("Disable the robot before overriding the battery tag", 409)
+    if not NFC_LOCK.acquire(timeout=10.0):
+        raise ApiError("Reader is busy; try again", 409)
+    try:
+        reader = STORE.get()["readerSelection"]
+        card = Pcsc().connect(None if reader == "auto" else reader)
+        try:
+            present = read_battery(card)
+            if present["uid"] != target_uid:
+                raise ApiError("The tag changed while confirming the override; read it again", 409)
+            changed = BOOT_TAG.override(present["uid"], present["battery"]["sn"])
+            if changed:
+                TRACKER.reset_for_tag_override()
+            RUNTIME.event("warning", f"Battery tag override accepted for UID {target_uid}", "tag")
+            return BOOT_TAG.status()
+        finally:
+            card.close()
+    finally:
+        NFC_LOCK.release()
+
+
+def process_queued_write(card: dict | None, wait_for_lock: bool = False) -> dict | None:
     """Apply the latest desired record when its tag is present and robot is disabled."""
     global QUEUE_RETRY_AFTER
     if card is None or WRITE_LIMITER.remaining() > 0 or monotonic() < QUEUE_RETRY_AFTER:
         return None
-    job = WRITE_QUEUE.get(card["uid"])
-    if job is None or not NFC_LOCK.acquire(blocking=False):
+    if WRITE_QUEUE.get(card["uid"]) is None:
+        return None
+    acquired = NFC_LOCK.acquire(timeout=10.0) if wait_for_lock else NFC_LOCK.acquire(blocking=False)
+    if not acquired:
         return None
     reader_card = None
     started = False
+    job = None
     try:
+        if WRITE_LIMITER.remaining() > 0:
+            return None
+        job = WRITE_QUEUE.get(card["uid"])
+        if job is None:
+            return None
         if systemcore_state.enabled_status()["enabled"] is not False:
             return None
         reader = STORE.get()["readerSelection"]
         reader_card = Pcsc().connect(None if reader == "auto" else reader)
-        present = read_battery(reader_card)
+        present = read_known_battery(reader_card)
+        BOOT_TAG.require(present["uid"])
         if present["uid"] != job["uid"] or present["battery"]["sn"] != job["expectedSerial"]:
             raise ApiError("Queued battery identity no longer matches the tag", 409)
         desired = normalize(job["record"] or present["battery"])
@@ -249,30 +345,32 @@ def process_queued_write(card: dict | None) -> dict | None:
         if intent:
             desired = upsert_robot_usage(desired, intent["id"], intent["when"],
                                          intent["energyKj"], intent["minimumVoltageV"])
+        result = {"uid": job["uid"], "battery": desired, "verified": True}
         if present["battery"] != desired:
             if systemcore_state.enabled_status()["enabled"] is not False:
                 return None
             note_write_rate(WRITE_LIMITER.reserve())
             RUNTIME.begin_write(job["action"])
             started = True
-            write_battery(reader_card, desired, automatic=True)
+            result = write_battery(reader_card, desired, automatic=True)
             RUNTIME.finish_write(job["action"])
             started = False
         WRITE_QUEUE.remove(job["uid"], job["id"])
         if intent:
-            TRACKER.committed(intent["id"], desired["sn"])
+            TRACKER.committed(intent["id"], desired["sn"], intent.get("phase", "final"))
+        BOOT_TAG.update_serial(job["uid"], desired["sn"])
         QUEUE_RETRY_AFTER = 0.0
         RUNTIME.event("success", f"Queued record applied to battery {desired['sn']}", "tag")
-        return {"uid": job["uid"], "battery": desired}
+        return result
     except WriteRateLimited:
         return None
     except Exception as exc:
         QUEUE_RETRY_AFTER = monotonic() + 5.0
-        if started:
+        if started and job is not None:
             RUNTIME.finish_write(job["action"], exc)
-        if job.get("autoIntent"):
+        if job is not None and job.get("autoIntent"):
             TRACKER.failed()
-        if "authenticate" in str(exc).lower():
+        if "authenticate" in str(exc).lower() or "authenticate" in str(exc.__cause__).lower():
             RUNTIME.authentication_failure(exc)
         RUNTIME.observe("queuedWriteError", str(exc),
                         f"Queued tag write deferred: {exc}", "tag")
@@ -308,25 +406,35 @@ def tracking_loop():
                 next_card_scan = now + (2.0 if automatic else 5.0)
                 try:
                     present_uid = operation(uid)
+                    BOOT_TAG.observe_uid(present_uid)
                     if (card is None or card["uid"] != present_uid or
                             now - last_record_read >= 30.0):
                         try:
-                            card = operation(read_battery)
+                            card = operation(read_known_battery)
                             last_record_read = now
                         except Exception:
                             card = None
                 except Exception:
                     card = None
+                    BOOT_TAG.observe_uid(None)
             if link is not None:
                 try:
                     sample = link.read_driver()
                     if sample is not None:
-                        TRACKER.accept_driver(sample, enabled)
+                        TRACKER.accept_driver(sample, enabled,
+                                              VERSION if settings["enforceDriverVersion"] else None)
+                except DriverVersionMismatch as exc:
+                    RUNTIME.observe("driverVersionMismatch", str(exc), str(exc),
+                                    "driver", level="error")
                 except (ValueError, TypeError) as exc:
                     RUNTIME.observe("driverSampleError", str(exc),
-                                    f"Invalid Java driver sample: {exc}", "driver")
-            intent = TRACKER.observe(card, enabled, automatic,
-                                     settings["writeOnDisable"], trusted_timestamp())
+                                    f"Invalid robot driver sample: {exc}", "driver")
+            tag_state = BOOT_TAG.status()
+            tracking_card = (card if card and card["uid"] == tag_state["currentTagUid"]
+                             and not tag_state["tagSwapped"] else None)
+            intent = TRACKER.observe(tracking_card, enabled, automatic,
+                                     settings["writeOnDisable"], trusted_timestamp(),
+                                     settings["writeOnBoot"])
             if intent is not None:
                 try:
                     if WRITE_QUEUE.submit_auto(intent):
@@ -335,7 +443,7 @@ def tracking_loop():
                     TRACKER.failed()
                     RUNTIME.observe("automaticQueueError", str(exc),
                                     f"Could not queue automatic usage: {exc}", "tag")
-            applied = process_queued_write(card)
+            applied = process_queued_write(tracking_card)
             if applied is not None:
                 card = applied
                 last_record_read = monotonic()
@@ -347,8 +455,8 @@ def tracking_loop():
                                     "service": service_status()})
             driver_connected = TRACKER.status(automatic)["javaDriverConnected"]
             RUNTIME.observe("driverConnected", driver_connected,
-                            "Java driver connected" if driver_connected is True else
-                            "Java driver disconnected" if driver_connected is False else None,
+                            "Robot driver connected" if driver_connected is True else
+                            "Robot driver disconnected" if driver_connected is False else None,
                             "driver")
         except Exception as exc:
             RUNTIME.observe("trackingLoopError", str(exc),
@@ -422,15 +530,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"events": RUNTIME.events()})
             if path == "/api/settings":
                 return self.reply({"settings": STORE.get(), "capabilities": {
-                    "automaticTracking": True, "javaDriver": True, "readerSelection": True,
-                    "verifyWrites": True, "logging": True}})
+                    "automaticTracking": True, "writeOnBoot": True,
+                    "javaDriver": True, "readerSelection": True,
+                    "verifyWrites": True, "logging": True,
+                    "enforceDriverVersion": True}})
             if path == "/api/read":
                 return self.reply(operation(read_ndef))
             if path == "/api/battery/read":
-                return self.reply(operation(read_battery))
+                return self.reply(operation(read_known_battery))
             return self.reply({"error": "Not found"}, 404)
         except ApiError as exc:
-            return self.reply({"error": str(exc)}, exc.status)
+            return self.reply({"error": str(exc), **({"code": exc.code} if exc.code else {})}, exc.status)
+        except TagSwappedError as exc:
+            return self.reply({"error": str(exc), "code": "tag_swapped"}, 409)
+        except BatteryTagFormatError as exc:
+            return self.reply({"error": str(exc), "code": "invalid_battery_tag"}, 422)
         except WriteRateLimited as exc:
             return self.reply({"error": str(exc), "retryAfterSeconds": exc.retry_after_seconds}, 429)
         except (PcscError, OSError) as exc:
@@ -448,6 +562,11 @@ class Handler(BaseHTTPRequestHandler):
                 result = STORE.save(data)
                 RUNTIME.event("info", "Service settings updated", "settings")
                 return self.reply({"settings": result})
+            if path == "/api/tag/override":
+                target = data.get("uid")
+                if not isinstance(target, str) or not re.fullmatch(r"[0-9A-F]{8,20}", target):
+                    raise ValueError("A current tag UID is required")
+                return self.reply(override_tag(target))
             if path == "/api/battery/init":
                 serial = str(data.get("sn", "")).strip()
                 if not serial or len(serial) > 64:
@@ -460,16 +579,20 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("First-use time must be YYMMDDHHMM in UTC")
 
                 def initialize(card):
-                    manual_write_allowed()
+                    manual_write_allowed(allow_pending=True)
                     initialize_classic_1k(card)
                     return write_battery(card, {"sn": serial, "fu": first_use,
-                                                "cc": 0, "n": note, "u": []})
+                                                "cc": 0, "n": note, "u": []},
+                                         allow_pending=True)
                 result = operation(initialize, "Tag initialization")
+                BOOT_TAG.override(result["uid"], result["battery"]["sn"])
+                TRACKER.reset_for_tag_override()
                 WRITE_QUEUE.remove(result["uid"])
                 return self.reply(result)
             if path == "/api/battery/write":
-                return self.reply(queue_record(lambda current: data.get("battery"),
-                                               "Battery record write"), 202)
+                result = queue_record(lambda current: data.get("battery"),
+                                      "Battery record write")
+                return self.reply(result, 202 if result["queued"] else 200)
             if path == "/api/battery/usage":
                 device = data.get("device")
                 device = {"robot": 1, "charger": 2}.get(str(device).lower(), device)
@@ -481,16 +604,18 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Energy and voltage must be nonnegative")
                 when = trusted_timestamp()
 
-                return self.reply(queue_record(
+                result = queue_record(
                     lambda current: add_usage(current, int(device), extra, voltage, when),
-                    "Manual usage write"), 202)
+                    "Manual usage write")
+                return self.reply(result, 202 if result["queued"] else 200)
             if path == "/api/battery/status":
                 note = int(data.get("n"))
                 if note not in range(4):
                     raise ValueError("Battery status must be 0, 1, 2, or 3")
 
-                return self.reply(queue_record(lambda current: {**current, "n": note},
-                                               "Battery status write"), 202)
+                result = queue_record(lambda current: {**current, "n": note},
+                                      "Battery status write")
+                return self.reply(result, 202 if result["queued"] else 200)
             if path == "/api/write-raw":
                 value = "".join(str(data.get("hex", "")).split())
                 if len(value) % 2:
@@ -504,7 +629,11 @@ class Handler(BaseHTTPRequestHandler):
             WRITE_QUEUE.remove(result["uid"])
             return self.reply(result)
         except ApiError as exc:
-            return self.reply({"error": str(exc)}, exc.status)
+            return self.reply({"error": str(exc), **({"code": exc.code} if exc.code else {})}, exc.status)
+        except TagSwappedError as exc:
+            return self.reply({"error": str(exc), "code": "tag_swapped"}, 409)
+        except BatteryTagFormatError as exc:
+            return self.reply({"error": str(exc), "code": "invalid_battery_tag"}, 422)
         except WriteRateLimited as exc:
             return self.reply({"error": str(exc), "retryAfterSeconds": exc.retry_after_seconds}, 429)
         except (PcscError, OSError) as exc:

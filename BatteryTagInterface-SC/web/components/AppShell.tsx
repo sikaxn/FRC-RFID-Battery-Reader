@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { Activity, ArrowUpRight, BatteryFull, CircleHelp, Settings2, Tag, Wrench } from "lucide-react";
+import { Activity, ArrowUpRight, CircleHelp, Settings2, Tag, Wrench } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { getJson } from "@/lib/api";
 import type { ServiceStatus } from "@/lib/types";
@@ -12,6 +13,7 @@ const navigation = [
   { href: "/battery-tag/", label: "Battery Tag", icon: Tag },
   { href: "/maintenance/", label: "Tag Maintenance", icon: Wrench },
   { href: "/settings/", label: "Settings", icon: Settings2 },
+  { href: "/help/", label: "Help", icon: CircleHelp },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -38,7 +40,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="app-layout">
       <aside className="sidebar">
         <div className="brand-row">
-          <div className="brand-icon"><BatteryFull size={23} strokeWidth={2.1} /></div>
+          <div className="brand-icon"><Image src="/app-icon.png" width={41} height={41} alt="" unoptimized /></div>
           <div><div className="brand-title">Battery Tracker</div><div className="brand-subtitle">SYSTEMCORE</div></div>
         </div>
         <div className="sidebar-section-label">WORKSPACE</div>
@@ -61,7 +63,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       <div className="main-column">
         <header className="topbar">
-          <div className="topbar-identity"><span className="topbar-mark">BT</span><span>Battery Tracker</span></div>
+          <div className="topbar-identity"><Image className="topbar-app-icon" src="/app-icon.png" width={28} height={28} alt="" unoptimized /><span>Battery Tracker</span></div>
           <div className="topbar-right"><span className={`topbar-indicator ${reachable ? "online" : "offline"}`}>{reachable ? "Live" : "Offline"}</span><a href="http://172.26.0.1/system" target="_blank" rel="noreferrer" title="Open SystemCore console"><CircleHelp size={18}/></a></div>
         </header>
         <main className={`content ${pathname === "/" ? "status-content" : ""}`}>{children}</main>

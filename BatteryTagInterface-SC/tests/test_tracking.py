@@ -8,12 +8,87 @@ APP = Path(__file__).resolve().parents[1] / "overlay/opt/battery-tag-interface/a
 sys.path.insert(0, str(APP))
 
 from battery import upsert_robot_usage
-from tracker import Tracker
+from boot_tag import BootTagGuard, TagSwappedError
+from tracker import DriverVersionMismatch, Tracker
 from write_limit import WriteLimiter, WriteRateLimited
 from write_queue import WriteQueue
 
 
 class TrackingTests(unittest.TestCase):
+    def test_driver_version_mismatch_is_reported_until_matching_sample(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tracker = Tracker(Path(temp) / "session.json")
+            sample = {"protocol": 1, "driverVersion": "1.6.0",
+                      "runId": "robot-1", "seq": 1, "voltageV": 12.0}
+            with self.assertRaises(DriverVersionMismatch):
+                tracker.accept_driver(sample, False, "1.7.0")
+            self.assertTrue(tracker.status(True)["driverVersionMismatch"])
+            self.assertEqual(tracker.status(True)["driverReportedVersion"], "1.6.0")
+            sample["driverVersion"] = "1.7.0"
+            tracker.accept_driver(sample, False, "1.7.0")
+            self.assertFalse(tracker.status(True)["driverVersionMismatch"])
+
+    def test_custom_driver_can_skip_version_enforcement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tracker = Tracker(Path(temp) / "session.json")
+            self.assertTrue(tracker.accept_driver({"protocol": 1, "runId": "my-driver",
+                                                   "seq": 1, "voltageV": 12.4}, False, None))
+            self.assertFalse(tracker.status(True)["driverVersionMismatch"])
+            self.assertIsNone(tracker.status(True)["driverReportedVersion"])
+
+    def test_tag_swap_requires_override_and_boot_resets_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            boot = folder / "boot"
+            boot.write_text("first-boot")
+            path = folder / "boot-tag.json"
+            guard = BootTagGuard(path, boot)
+            guard.observe_valid("AAAA", "BAT-1")
+            guard.require("AAAA")
+            restarted = BootTagGuard(path, boot)
+            restarted.observe_valid("BBBB", "BAT-2")
+            with self.assertRaises(TagSwappedError):
+                restarted.require("BBBB")
+            self.assertTrue(restarted.status()["tagSwapped"])
+            self.assertTrue(restarted.override("BBBB", "BAT-2"))
+            restarted.require("BBBB")
+            boot.write_text("second-boot")
+            next_boot = BootTagGuard(path, boot)
+            self.assertIsNone(next_boot.status()["expectedTagUid"])
+
+    def test_optional_boot_write_creates_one_placeholder_then_updates_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            boot = folder / "boot"
+            boot.write_text("first-boot")
+            path = folder / "session.json"
+            tracker = Tracker(path, boot_id_path=boot)
+            record = {"sn": "5516-025", "fu": "2612241200", "cc": 0, "n": 0, "u": []}
+            card = {"uid": "A1", "battery": record}
+            self.assertIsNone(tracker.observe(card, False, True, True, "2612241200"))
+            initial = tracker.observe(card, False, True, True, "2612241200", True)
+            self.assertEqual((initial["phase"], initial["id"], initial["when"]),
+                             ("initial", 1, "0000000000"))
+            record = upsert_robot_usage(record, initial["id"], initial["when"], 0, None)
+            tracker.committed(initial["id"], phase="initial")
+            self.assertFalse(tracker.pending())
+            card["battery"] = record
+            restarted = Tracker(path, boot_id_path=boot)
+            self.assertIsNone(restarted.observe(card, False, True, True, "2612241201", True))
+            self.assertIsNone(restarted.observe(card, True, True, True, "2612241202", True))
+            final = restarted.observe(card, False, True, True, "2612241203", True)
+            self.assertEqual((final["phase"], final["id"], final["when"]),
+                             ("final", 1, "2612241202"))
+            record = upsert_robot_usage(record, final["id"], final["when"], 3, 11.5)
+            self.assertEqual(len(record["u"]), 1)
+            self.assertEqual(record["u"][0]["e"], 3)
+            restarted.committed(final["id"], phase="final")
+            boot.write_text("second-boot")
+            next_boot = Tracker(path, boot_id_path=boot)
+            card["battery"] = record
+            self.assertEqual(next_boot.observe(card, False, True, True,
+                                               "2612241300", True)["id"], 2)
+
     def test_queue_keeps_latest_record_per_tag_and_merges_auto_intent(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "queue.json"
@@ -54,10 +129,12 @@ class TrackingTests(unittest.TestCase):
             battery = {"sn": "5516-025", "fu": "2612241200", "cc": 0, "n": 0, "u": []}
             card = {"uid": "A1B2C3D4", "battery": battery}
             self.assertIsNone(tracker.observe(card, True, True, True, "2612241230"))
-            self.assertTrue(tracker.accept_driver({"protocol": 1, "runId": "robot-1", "seq": 1,
-                                                   "voltageV": 11.8, "energyKj": 1.0}, True))
-            self.assertTrue(tracker.accept_driver({"protocol": 1, "runId": "robot-1", "seq": 2,
-                                                   "voltageV": 10.2, "energyKj": 4.0}, True))
+            self.assertTrue(tracker.accept_driver({"protocol": 1, "driverVersion": "1.7.0",
+                                                   "runId": "robot-1", "seq": 1,
+                                                   "voltageV": 11.8, "energyKj": 1.0}, True, "1.7.0"))
+            self.assertTrue(tracker.accept_driver({"protocol": 1, "driverVersion": "1.7.0",
+                                                   "runId": "robot-1", "seq": 2,
+                                                   "voltageV": 10.2, "energyKj": 4.0}, True, "1.7.0"))
             first = tracker.observe(card, False, True, True, "2612241231")
             self.assertEqual(first["id"], 1)
             self.assertEqual(first["energyKj"], 3.0)
@@ -67,8 +144,9 @@ class TrackingTests(unittest.TestCase):
             self.assertFalse(tracker.pending())
             self.assertIsNone(tracker.observe({"uid": card["uid"], "battery": battery},
                                               True, True, True, "2612241232"))
-            tracker.accept_driver({"protocol": 1, "runId": "robot-1", "seq": 3,
-                                   "voltageV": 9.9, "energyKj": 6.0}, True)
+            tracker.accept_driver({"protocol": 1, "driverVersion": "1.7.0",
+                                   "runId": "robot-1", "seq": 3,
+                                   "voltageV": 9.9, "energyKj": 6.0}, True, "1.7.0")
             second = tracker.observe({"uid": card["uid"], "battery": battery},
                                      False, True, True, "2612241233")
             self.assertEqual(second["id"], 1)

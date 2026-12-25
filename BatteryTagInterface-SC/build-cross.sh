@@ -30,6 +30,16 @@ for tool in meson ninja flex curl sha256sum ar tar python3; do
     command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
 done
 
+package_version=$(sed -n 's/^Version: //p' control/control)
+driver_version=$(sed -n 's/.*DRIVER_VERSION = "\([^"]*\)".*/\1/p' \
+    service/driver-example/src/main/java/frc/robot/drivers/BatteryTracker.java)
+web_version=$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')
+test -n "$package_version" && test "$package_version" = "$driver_version" \
+    && test "$package_version" = "$web_version" || {
+    echo "Package, web, and robot driver versions must match: $package_version / $web_version / $driver_version" >&2
+    exit 1
+}
+
 mkdir -p "$vendor" "$dist_dir"
 python3 -m pip download 'pyntcore==2027.0.0a7' \
     --platform manylinux_2_39_aarch64 --python-version 313 \
@@ -121,6 +131,9 @@ python3 -m pip install 'pyntcore==2027.0.0a7' \
 for file in overlay/opt/battery-tag-interface/app/*.py; do
     sed 's/\r$//' "$file" > "$stage$prefix/app/$(basename "$file")"
 done
+python3 scripts/bundle-driver-example.py service/driver-example \
+    web/out/downloads/battery-tracker-wpilib-example.zip
+cp service/NETWORKTABLES.md web/out/downloads/networktables.md
 cp -a web/out/. "$stage$prefix/web/"
 sed -n 's/^Version: //p' control/control > "$stage$prefix/app/version.txt"
 cp -a overlay/opt/battery-tag-interface/icon.png "$stage$prefix/icon.png"

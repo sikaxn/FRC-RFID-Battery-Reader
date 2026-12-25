@@ -10,8 +10,17 @@ from time import monotonic
 
 SESSION_PATH = Path(os.environ.get(
     "BATTERY_TAG_SESSION_PATH", "/var/lib/battery-tag-interface/session.json"))
+BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 DRIVER_TIMEOUT = 3.0
 PERSIST_INTERVAL = 5.0
+
+
+class DriverVersionMismatch(ValueError):
+    def __init__(self, expected: str, actual: object):
+        self.expected = expected
+        self.actual = actual
+        super().__init__(f"Robot driver version {actual!r} does not match Battery Tracker "
+                         f"service {expected!r}. Deploy the matching WPILib example")
 
 
 def measurement(value, name: str) -> float | None:
@@ -26,10 +35,14 @@ def measurement(value, name: str) -> float | None:
 
 
 class Tracker:
-    def __init__(self, path: Path = SESSION_PATH):
+    def __init__(self, path: Path = SESSION_PATH, boot_id_path: Path = BOOT_ID_PATH):
         self.path = path
         self.lock = RLock()
         self.session = None
+        try:
+            self.boot_id = boot_id_path.read_text(encoding="ascii").strip()
+        except OSError:
+            self.boot_id = "unknown"
         if path.exists():
             saved = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(saved, dict) or not all(
@@ -44,6 +57,8 @@ class Tracker:
         self._driver_voltage = None
         self._driver_power = None
         self._energy_data_available = False
+        self._driver_reported_version = None
+        self._driver_version_mismatch = False
 
     def _save(self, force: bool = False):
         now = monotonic()
@@ -59,15 +74,25 @@ class Tracker:
             os.replace(temp, self.path)
         self._last_persist = now
 
-    def accept_driver(self, data: dict, enabled: bool | None) -> bool:
+    def accept_driver(self, data: dict, enabled: bool | None,
+                      expected_version: str | None) -> bool:
         """Accept one fresh robot NT sample. A cumulative counter can reset on redeploy."""
         if data.get("protocol") != 1:
-            raise ValueError("Unsupported Java driver protocol")
+            raise ValueError("Unsupported robot driver protocol")
+        reported_version = data.get("driverVersion")
+        if not isinstance(reported_version, str):
+            reported_version = None
+        with self.lock:
+            self._driver_reported_version = reported_version
+            self._driver_version_mismatch = (expected_version is not None
+                                             and reported_version != expected_version)
+        if expected_version is not None and reported_version != expected_version:
+            raise DriverVersionMismatch(expected_version, reported_version)
         run_id, sequence = data.get("runId"), data.get("seq")
         if not isinstance(run_id, str) or not 1 <= len(run_id) <= 64:
-            raise ValueError("Invalid Java driver run ID")
+            raise ValueError("Invalid robot driver run ID")
         if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
-            raise ValueError("Invalid Java driver sequence")
+            raise ValueError("Invalid robot driver sequence")
         voltage = measurement(data.get("voltageV"), "voltageV")
         power = measurement(data.get("powerW"), "powerW")
         energy = measurement(data.get("energyKj"), "energyKj")
@@ -107,7 +132,8 @@ class Tracker:
             return True
 
     def observe(self, card: dict | None, enabled: bool | None,
-                automatic: bool, write_on_disable: bool, when: str) -> dict | None:
+                automatic: bool, write_on_disable: bool, when: str,
+                write_on_boot: bool = False) -> dict | None:
         """Return a pending session that is safe to commit to the present tag."""
         with self.lock:
             if not automatic or enabled is None:
@@ -119,32 +145,59 @@ class Tracker:
                     self._save(force=True)
                 else:
                     return None
-            if enabled is True and card and card.get("battery", {}).get("sn"):
-                if self.session is None:
+            if (write_on_boot and self.session and card_uid == self.session["uid"]
+                    and self.session.get("bootId") != self.boot_id
+                    and not self.session["pending"]):
+                self.session = None
+                self._save(force=True)
+            if card and card.get("battery", {}).get("sn"):
+                if self.session is None and (enabled is True or write_on_boot):
                     record = card["battery"]
                     next_id = max((entry["i"] for entry in record["u"]), default=0) + 1
                     self.session = {"uid": card_uid, "serial": record["sn"],
-                                    "id": next_id, "when": when, "energyKj": 0.0,
-                                    "minimumVoltageV": None, "pending": True,
+                                    "id": next_id,
+                                    "when": when if enabled is True else "0000000000",
+                                    "energyKj": 0.0, "minimumVoltageV": None,
+                                    "pending": enabled is True,
+                                    "bootPlaceholderPending": write_on_boot,
+                                    "bootId": self.boot_id, "hasEnabled": enabled is True,
                                     "driverRunId": None, "driverEnergyLast": None,
                                     "energyMeasured": False}
                     self._save(force=True)
-                elif not self.session["pending"]:
-                    self.session["pending"] = True
-                    self._save(force=True)
-            if self.session and self.session["when"] == "0000000000" and when != "0000000000":
+                elif self.session and enabled is True:
+                    if not self.session["pending"]:
+                        self.session["pending"] = True
+                        self.session["hasEnabled"] = True
+                        if self.session["when"] == "0000000000":
+                            self.session["when"] = when
+                        self._save(force=True)
+            if (self.session and self.session["when"] == "0000000000"
+                    and self.session.get("hasEnabled", True) and when != "0000000000"):
                 self.session["when"] = when
                 self._save(force=True)
             if (enabled is False and write_on_disable and self.session and self.session["pending"]
                     and card_uid == self.session["uid"]
                     and monotonic() >= self._retry_after):
-                return self.session.copy()
+                return {**self.session, "phase": "final"}
+            if (enabled is False and write_on_boot and self.session
+                    and self.session.get("bootPlaceholderPending")
+                    and card_uid == self.session["uid"]
+                    and monotonic() >= self._retry_after):
+                return {"uid": self.session["uid"], "serial": self.session["serial"],
+                        "id": self.session["id"], "when": "0000000000",
+                        "energyKj": 0.0, "minimumVoltageV": None,
+                        "phase": "initial"}
             return None
 
-    def committed(self, session_id: int, serial: str | None = None):
+    def committed(self, session_id: int, serial: str | None = None,
+                  phase: str = "final"):
         with self.lock:
             if self.session and self.session["id"] == session_id:
-                self.session["pending"] = False
+                if phase == "initial":
+                    self.session["bootPlaceholderPending"] = False
+                else:
+                    self.session["pending"] = False
+                    self.session["bootPlaceholderPending"] = False
                 if serial is not None:
                     self.session["serial"] = serial
                 self._retry_after = 0.0
@@ -154,9 +207,16 @@ class Tracker:
         with self.lock:
             self._retry_after = monotonic() + 5.0
 
+    def reset_for_tag_override(self):
+        with self.lock:
+            self.session = None
+            self._retry_after = 0.0
+            self._save(force=True)
+
     def pending(self) -> bool:
         with self.lock:
-            return bool(self.session and self.session["pending"])
+            return bool(self.session and (self.session["pending"] or
+                                          self.session.get("bootPlaceholderPending")))
 
     def status(self, automatic: bool) -> dict:
         with self.lock:
@@ -166,9 +226,12 @@ class Tracker:
                     "sessionId": session.get("id"),
                     "sessionEnergyKj": round(session["energyKj"], 2) if session else None,
                     "minimumVoltageV": session.get("minimumVoltageV"),
-                    "pendingWrite": bool(session.get("pending")),
+                    "pendingWrite": bool(session.get("pending") or
+                                         session.get("bootPlaceholderPending")),
                     "instantPowerW": self._driver_power if driver else None,
                     "liveVoltageV": self._driver_voltage if driver else None,
                     "energyDataAvailable": bool(session.get("energyMeasured") or
                                                 (self._energy_data_available and driver)),
-                    "javaDriverConnected": (driver if self._driver_last_seen is not None else None)}
+                    "javaDriverConnected": (driver if self._driver_last_seen is not None else None),
+                    "driverReportedVersion": self._driver_reported_version,
+                    "driverVersionMismatch": self._driver_version_mismatch}

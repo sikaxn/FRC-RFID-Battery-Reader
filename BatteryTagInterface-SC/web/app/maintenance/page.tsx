@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { AlertTriangle, ArchiveRestore, CheckCircle2, ChevronRight, Download, FileJson2, Fingerprint, LockKeyhole, Plus, RefreshCw, Save, ScanLine, ShieldCheck, Trash2, Upload, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { getJson, postJson } from "@/lib/api";
+import { ApiRequestError, getJson, postJson } from "@/lib/api";
 import type { BatteryRead, BatteryRecord, BatteryUsage, ReaderStatus, ServiceStatus, SystemcoreStatus } from "@/lib/types";
 import { formatBatteryTime } from "@/lib/types";
 
@@ -16,6 +17,7 @@ export default function MaintenancePage() {
   const [system, setSystem] = useState<SystemcoreStatus | null>(null);
   const [service, setService] = useState<ServiceStatus | null>(null);
   const [read, setRead] = useState<BatteryRead | null>(null);
+  const [invalidTag, setInvalidTag] = useState(false);
   const [form, setForm] = useState<BatteryRecord>(emptyRecord);
   const [initTeam, setInitTeam] = useState("");
   const initTeamTouched = useRef(false);
@@ -53,11 +55,13 @@ export default function MaintenancePage() {
     try {
       const result = await getJson<BatteryRead>("/api/battery/read");
       setRead(result);
+      setInvalidTag(false);
       setForm(structuredClone(result.battery));
       if (showMessage) setMessage({ tone: "good", text: `Read battery ${result.battery.sn} from tag ${result.uid}.` });
       return result;
     } catch (cause) {
       setRead(null);
+      setInvalidTag(cause instanceof ApiRequestError && cause.code === "invalid_battery_tag");
       setForm(emptyRecord());
       if (showMessage) setMessage({ tone: "bad", text: errorText(cause) });
       return null;
@@ -76,7 +80,7 @@ export default function MaintenancePage() {
     }).catch(() => {});
     return () => { active = false; };
   }, []);
-  useEffect(() => { if (reader?.uid) void readRecord(); else if (reader && !reader.cardPresent) { setRead(null); setForm(emptyRecord()); setExpected(null); } }, [reader?.uid, reader?.cardPresent, readRecord]);
+  useEffect(() => { if (reader?.uid) void readRecord(); else if (reader && !reader.cardPresent) { setRead(null); setInvalidTag(false); setForm(emptyRecord()); setExpected(null); } }, [reader?.uid, reader?.cardPresent, readRecord]);
   useEffect(() => {
     if (service?.queuedWrite) sawQueuedWrite.current = true;
     else if (service && sawQueuedWrite.current) {
@@ -90,18 +94,21 @@ export default function MaintenancePage() {
     ? `${String(Number(initTeam)).padEnd(5, "-")}${String(Number(initId)).padStart(3, "0")}` : "";
   useEffect(() => { if (!initSerialTouched) setInitSerial(suggestedSerial); }, [suggestedSerial, initSerialTouched]);
 
-  const editLocked = !service || !system || system.robotEnabled.enabled !== false || service.automaticPendingWrite || service.writeInProgress || busy;
+  const initEditLocked = !service || !system || system.robotEnabled.enabled !== false || service.writeInProgress || busy;
+  const editLocked = initEditLocked || Boolean(service?.automaticPendingWrite || service?.tagSwapped);
   let lockedReason: string | null = null;
   if (!service || !reader || !system) lockedReason = "Waiting for the service and robot state";
   else if (system.robotEnabled.enabled === true) lockedReason = "Robot is enabled";
   else if (system.robotEnabled.enabled === null) lockedReason = "Robot enable state is unavailable";
+  else if (service.tagSwapped) lockedReason = `Battery tag swapped since boot; expected UID ${service.expectedTagUid}`;
   else if (service.automaticPendingWrite) lockedReason = "Automatic usage write is pending";
   else if (service.writeInProgress || busy) lockedReason = "A write is in progress";
   else if (!reader.cardPresent) lockedReason = "Place a tag on the reader";
   const writeLocked = lockedReason !== null;
+  const initWriteLocked = initEditLocked || !reader?.cardPresent;
 
   async function write(path: string, payload: unknown, label: string) {
-    if (writeLocked) return;
+    if (path === "/api/battery/init" ? initWriteLocked : writeLocked) return;
     setBusy(true); setMessage(null); setVerification(null);
     try {
       const result = await postJson<WriteResult>(path, payload);
@@ -200,10 +207,12 @@ export default function MaintenancePage() {
   return <>
     <div className="page-heading"><div><div className="eyebrow">ADVANCED TAG TOOLS</div><h1>Tag Maintenance</h1><p>Initialize, edit, back up, and verify battery tags.</p></div><button className="ghost-button" type="button" onClick={() => void readRecord(true)} disabled={!reader?.cardPresent || reading}><RefreshCw size={16} className={reading ? "spin" : ""}/> Read tag</button></div>
     <div className={`notice ${lockedReason ? "warning" : "success"}`}><LockKeyhole size={18}/><div><strong>{lockedReason ? "Writing locked" : "Ready to write"}</strong><span>{lockedReason ?? `Robot disabled · Tag ${reader?.uid ?? ""} present. Writes are checked again by the service.`}</span></div></div>
+    {service?.tagSwapped && <div className="notice danger" role="alert"><AlertTriangle size={18}/><div><strong>Battery tag swapped since boot</strong><span>Expected UID {service.expectedTagUid}; found {service.currentTagUid}. Existing battery record writes are blocked. You can <Link href="/battery-tag/">override the active tag</Link> or initialize a compatible blank tag below.</span></div></div>}
+    {invalidTag && reader?.cardPresent && <div className="notice warning" role="status"><AlertTriangle size={18}/><div><strong>Tag has no readable battery record</strong><span>Inspect the raw data below. If this is a compatible MIFARE Classic 1K tag you want to use for a battery, initialize it here.</span></div></div>}
     {message && <div className={`notice ${message.tone === "good" ? "success" : message.tone === "bad" ? "danger" : "warning"}`} role="status">{message.tone === "good" ? <CheckCircle2 size={18}/> : <AlertTriangle size={18}/>}<div><span>{message.text}</span></div></div>}
 
     <div className="maintenance-grid">
-      <section className="panel"><div className="panel-title"><ScanLine size={18}/><h2>Tag initialization</h2></div><p className="panel-description">Format a MIFARE Classic 1K card and create a new battery record. This clears the card&apos;s current user data.</p><div className="form-grid"><label className="field"><span>Team number <em>from SystemCore, editable</em></span><input inputMode="numeric" pattern="[0-9]*" maxLength={5} value={initTeam} disabled={editLocked} onChange={e => { initTeamTouched.current = true; setInitTeam(e.target.value.replace(/\D/g, "").slice(0, 5)); }} placeholder="Team number"/></label><label className="field"><span>Battery ID <em>0–899</em></span><input inputMode="numeric" pattern="[0-9]*" maxLength={3} value={initId} disabled={editLocked} onChange={e => setInitId(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="025"/></label><label className="field"><span>Battery serial number <em>editable</em></span><input value={initSerial} disabled={editLocked} onChange={e => { setInitSerialTouched(true); setInitSerial(e.target.value); }} maxLength={64} placeholder="5516-025"/></label><label className="field"><span>First-use date <em>optional</em></span><input type="datetime-local" value={initDate} disabled={editLocked} onChange={e => setInitDate(e.target.value)}/></label></div><div className="suggested-row"><span>{suggestedSerial ? `Suggested serial: ${suggestedSerial}` : "Enter a battery ID for a team-based serial, or type any serial."}</span><button className="text-button" type="button" disabled={editLocked || !suggestedSerial} onClick={() => { setInitSerialTouched(false); setInitSerial(suggestedSerial); }}>Use suggested</button></div><div className="form-foot"><span>Only the serial is stored on the tag. Leave the date empty to use trusted SystemCore time.</span><button className="primary-button" type="button" disabled={writeLocked || !initSerial.trim()} onClick={() => void initialize()}><Plus size={16}/> Initialize tag</button></div></section>
+      <section className="panel"><div className="panel-title"><ScanLine size={18}/><h2>Tag initialization</h2></div><p className="panel-description">Format a MIFARE Classic 1K card and create a new battery record. This clears the card&apos;s current user data.</p><div className="form-grid"><label className="field"><span>Team number <em>from SystemCore, editable</em></span><input inputMode="numeric" pattern="[0-9]*" maxLength={5} value={initTeam} disabled={initEditLocked} onChange={e => { initTeamTouched.current = true; setInitTeam(e.target.value.replace(/\D/g, "").slice(0, 5)); }} placeholder="Team number"/></label><label className="field"><span>Battery ID <em>0–899</em></span><input inputMode="numeric" pattern="[0-9]*" maxLength={3} value={initId} disabled={initEditLocked} onChange={e => setInitId(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="025"/></label><label className="field"><span>Battery serial number <em>editable</em></span><input value={initSerial} disabled={initEditLocked} onChange={e => { setInitSerialTouched(true); setInitSerial(e.target.value); }} maxLength={64} placeholder="5516-025"/></label><label className="field"><span>First-use date <em>optional</em></span><input type="datetime-local" value={initDate} disabled={initEditLocked} onChange={e => setInitDate(e.target.value)}/></label></div><div className="suggested-row"><span>{suggestedSerial ? `Suggested serial: ${suggestedSerial}` : "Enter a battery ID for a team-based serial, or type any serial."}</span><button className="text-button" type="button" disabled={initEditLocked || !suggestedSerial} onClick={() => { setInitSerialTouched(false); setInitSerial(suggestedSerial); }}>Use suggested</button></div><div className="form-foot"><span>Only the serial is stored on the tag. Leave the date empty to use trusted SystemCore time.</span><button className="primary-button" type="button" disabled={initWriteLocked || !initSerial.trim()} onClick={() => void initialize()}><Plus size={16}/> Initialize tag</button></div></section>
 
       <section className="panel"><div className="panel-title"><Fingerprint size={18}/><h2>Battery information</h2><span className="panel-title-aside">{read ? `UID ${read.uid}` : "No record loaded"}</span></div><p className="panel-description">Edit the stored identity and usage history. Only the latest 14 usage entries fit the tag format. Set everyday status on the Battery Tag page.</p><div className="form-grid"><label className="field"><span>Serial number</span><input value={form.sn} onChange={e => setForm({ ...form, sn: e.target.value })} disabled={!read || editLocked} maxLength={64}/></label><label className="field"><span>Charge cycles</span><input type="number" min="0" step="1" value={form.cc} onChange={e => setForm({ ...form, cc: Number(e.target.value) })} disabled={!read || editLocked}/></label><label className="field"><span>First use <em>YYMMDDHHMM UTC</em></span><input value={form.fu} onChange={e => setForm({ ...form, fu: e.target.value })} disabled={!read || editLocked} maxLength={10}/></label></div><div className="history-heading"><strong>Usage history</strong><span>{form.u.length} of 14 entries</span></div><div className="history-list">{form.u.length ? form.u.map((entry, index) => <div className="history-row" key={`${entry.i}-${index}`}><span className="history-index">#{entry.i}</span><label><span>Time · UTC</span><input aria-label={`Usage ${entry.i} time`} value={entry.t} maxLength={10} onChange={e => updateUsage(index, "t", e.target.value)} disabled={!read || editLocked}/></label><label><span>Source</span><select aria-label={`Usage ${entry.i} source`} value={entry.d} onChange={e => updateUsage(index, "d", e.target.value)} disabled={!read || editLocked}><option value={1}>Robot</option><option value={2}>Charger</option><option value={0}>Other</option></select></label><label><span>Energy · kJ</span><input aria-label={`Usage ${entry.i} energy`} type="number" min="0" step="1" value={entry.e} onChange={e => updateUsage(index, "e", e.target.value)} disabled={!read || editLocked}/></label><label><span>Min V</span><input aria-label={`Usage ${entry.i} voltage`} type="number" min="0" step="0.01" value={entry.v} onChange={e => updateUsage(index, "v", e.target.value)} disabled={!read || editLocked}/></label><button className="icon-button danger-text" type="button" title={`Remove usage ${entry.i}`} disabled={!read || editLocked} onClick={() => setForm({ ...form, u: form.u.filter((_, position) => position !== index) })}><Trash2 size={16}/></button></div>) : <p className="empty-inline">No usage entries on this tag.</p>}</div><div className="form-foot"><span>{read ? `Stored first use: ${formatBatteryTime(read.battery.fu)}` : "Read a formatted battery tag to edit it."}</span><button className="primary-button" type="button" disabled={writeLocked || !read || !form.sn.trim()} onClick={() => void write("/api/battery/write", { battery: form }, "Battery record")}><Save size={16}/> Save record</button></div></section>
 

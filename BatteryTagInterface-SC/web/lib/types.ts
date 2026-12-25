@@ -41,9 +41,15 @@ export type ServiceStatus = {
   automaticTracking: boolean;
   writeCooldownSeconds: number;
   javaDriverConnected: boolean | null;
+  driverExpectedVersion: string;
+  driverReportedVersion: string | null;
+  driverVersionMismatch: boolean;
+  expectedTagUid: string | null;
+  currentTagUid: string | null;
+  tagSwapped: boolean;
 };
 export type EventItem = { id: number; time: string; level: "info" | "success" | "warning" | "error"; message: string; component: string };
-export type Settings = { readerSelection: string; verifyWrites: boolean; logging: "normal" | "debug"; operatingMode: "management" | "automatic"; writeOnDisable: boolean };
+export type Settings = { readerSelection: string; verifyWrites: boolean; logging: "normal" | "debug"; operatingMode: "management" | "automatic"; writeOnDisable: boolean; writeOnBoot: boolean; enforceDriverVersion: boolean };
 export type SettingsResponse = { settings: Settings; capabilities: Record<string, boolean> };
 
 export const batteryStatusNames = ["Normal", "Practice", "Scrap", "Other"];

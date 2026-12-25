@@ -6,7 +6,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Battery Tracker",
   description: "SystemCore battery tag management and diagnostics",
-  icons: { icon: "/favicon.svg" },
+  icons: { icon: "/app-icon.png" },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
