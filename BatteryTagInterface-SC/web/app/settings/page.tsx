@@ -7,7 +7,7 @@ import type { ReaderStatus, Settings, SettingsResponse } from "@/lib/types";
 
 const defaults: Settings = {
   readerSelection: "auto", verifyWrites: true, logging: "normal",
-  operatingMode: "management", writeOnDisable: true, writeOnBoot: false,
+  operatingMode: "management", writeOnDisable: true, writeOnBoot: true,
   enforceDriverVersion: true,
 };
 
@@ -58,7 +58,7 @@ export default function SettingsPage() {
     {message && <div className={`notice ${message.good ? "success" : "danger"}`} role="status">{message.good ? <CheckCircle2 size={18}/> : <AlertTriangle size={18}/>}<div><span>{message.text}</span></div></div>}
 
     <div className="settings-grid">
-      <section className="panel"><div className="panel-title"><Cpu size={18}/><h2>Operating mode</h2><span className="active-chip">ACTIVE</span></div><p className="panel-description">The service owns battery sessions. A robot driver is optional and supplies measurements.</p><label className="field"><span>Mode</span><select value={settings.operatingMode} disabled={!loaded} onChange={e => setSettings({ ...settings, operatingMode: e.target.value as Settings["operatingMode"] })}><option value="management">Tag management only</option><option value="automatic">Automatic tracking</option></select></label>{settings.operatingMode === "automatic" && <label className="switch-row boot-write-switch"><div><strong>Write record upon boot</strong><span>When a tag is first detected, write a zeroed robot usage entry. Update that entry after disable.</span></div><input type="checkbox" checked={settings.writeOnBoot} disabled={!loaded} onChange={e => setSettings({ ...settings, writeOnBoot: e.target.checked })}/></label>}</section>
+      <section className="panel"><div className="panel-title"><Cpu size={18}/><h2>Operating mode</h2><span className="active-chip">ACTIVE</span></div><p className="panel-description">The service owns battery sessions. A robot driver is optional and supplies measurements.</p><label className="field"><span>Mode</span><select value={settings.operatingMode} disabled={!loaded} onChange={e => setSettings({ ...settings, operatingMode: e.target.value as Settings["operatingMode"] })}><option value="management">Tag management only</option><option value="automatic">Automatic tracking</option></select></label>{settings.operatingMode === "automatic" && <label className="switch-row boot-write-switch"><div><strong>New usage entry each boot</strong><span>Write a zeroed robot entry when the tag is detected; update that same entry after disable. A power cut leaves the initial entry on the tag.</span></div><input type="checkbox" checked={settings.writeOnBoot} disabled={!loaded} onChange={e => setSettings({ ...settings, writeOnBoot: e.target.checked })}/></label>}</section>
 
       <section className="panel"><div className="panel-title"><ClipboardList size={18}/><h2>Write strategy</h2><span className="active-chip">ACTIVE</span></div><p className="panel-description">Usage energy can accumulate continuously; the tag write happens after disable.</p><label className="switch-row"><div><strong>Write on disable</strong><span>Only when the robot is confirmed disabled</span></div><input type="checkbox" checked={settings.writeOnDisable} disabled={!loaded} onChange={e => setSettings({ ...settings, writeOnDisable: e.target.checked })}/></label><p className="field-help">A free write slot is used immediately. After a physical write, the next one must wait 10 seconds; newer edits stay queued.</p></section>
 

@@ -157,6 +157,7 @@ class UiApiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "settings.json"
             store = SettingsStore(path)
+            self.assertTrue(store.get()["writeOnBoot"])
             saved = store.save({"readerSelection": "ACS ACR122U", "verifyWrites": True, "logging": "debug"})
             self.assertEqual(SettingsStore(path).get(), saved)
             self.assertEqual(json.loads(path.read_text()), saved)

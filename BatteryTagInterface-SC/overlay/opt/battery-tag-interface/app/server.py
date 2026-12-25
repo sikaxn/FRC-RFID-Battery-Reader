@@ -332,6 +332,10 @@ def process_queued_write(card: dict | None, wait_for_lock: bool = False) -> dict
         job = WRITE_QUEUE.get(card["uid"])
         if job is None:
             return None
+        if job.get("autoIntent") and not TRACKER.owns_intent(job["autoIntent"]):
+            WRITE_QUEUE.remove(job["uid"], job["id"])
+            RUNTIME.event("warning", "Discarded obsolete automatic usage write", "tag")
+            return None
         if systemcore_state.enabled_status()["enabled"] is not False:
             return None
         reader = STORE.get()["readerSelection"]
@@ -340,8 +344,11 @@ def process_queued_write(card: dict | None, wait_for_lock: bool = False) -> dict
         BOOT_TAG.require(present["uid"])
         if present["uid"] != job["uid"] or present["battery"]["sn"] != job["expectedSerial"]:
             raise ApiError("Queued battery identity no longer matches the tag", 409)
-        desired = normalize(job["record"] or present["battery"])
         intent = job.get("autoIntent")
+        if intent and not TRACKER.validate_recovery(intent, present["battery"]):
+            WRITE_QUEUE.remove(job["uid"], job["id"])
+            return None
+        desired = normalize(job["record"] or present["battery"])
         if intent:
             desired = upsert_robot_usage(desired, intent["id"], intent["when"],
                                          intent["energyKj"], intent["minimumVoltageV"])
@@ -435,6 +442,11 @@ def tracking_loop():
             intent = TRACKER.observe(tracking_card, enabled, automatic,
                                      settings["writeOnDisable"], trusted_timestamp(),
                                      settings["writeOnBoot"])
+            conflict = TRACKER.take_recovery_conflict()
+            if conflict:
+                if card is not None:
+                    WRITE_QUEUE.remove(card["uid"])
+                RUNTIME.event("warning", conflict, "tag")
             if intent is not None:
                 try:
                     if WRITE_QUEUE.submit_auto(intent):
@@ -444,6 +456,11 @@ def tracking_loop():
                     RUNTIME.observe("automaticQueueError", str(exc),
                                     f"Could not queue automatic usage: {exc}", "tag")
             applied = process_queued_write(tracking_card)
+            late_conflict = TRACKER.take_recovery_conflict()
+            if late_conflict:
+                RUNTIME.event("warning", late_conflict, "tag")
+                card = None
+                next_card_scan = 0.0
             if applied is not None:
                 card = applied
                 last_record_read = monotonic()

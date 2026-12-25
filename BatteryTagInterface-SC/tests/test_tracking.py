@@ -89,6 +89,123 @@ class TrackingTests(unittest.TestCase):
             self.assertEqual(next_boot.observe(card, False, True, True,
                                                "2612241300", True)["id"], 2)
 
+    def test_power_cut_before_initial_write_recovers_both_boot_entries(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            boot = folder / "boot"
+            path = folder / "session.json"
+            boot.write_text("boot-one")
+            record = {"sn": "5516-025", "fu": "2612241200", "cc": 0, "n": 0, "u": []}
+            card = {"uid": "A1", "battery": record}
+            first = Tracker(path, boot).observe(card, False, True, True, "2612241200", True)
+            self.assertEqual(first["id"], 1)
+            # No NFC write completed before power was cut.
+            boot.write_text("boot-two")
+            recovered = Tracker(path, boot)
+            previous = recovered.observe(card, False, True, True, "2612241201", True)
+            self.assertEqual((previous["phase"], previous["id"]), ("initial", 1))
+            record = upsert_robot_usage(record, previous["id"], previous["when"], 0, None)
+            card["battery"] = record
+            recovered.committed(1, phase="initial")
+            current = recovered.observe(card, False, True, True, "2612241202", True)
+            self.assertEqual((current["phase"], current["id"]), ("initial", 2))
+            record = upsert_robot_usage(record, current["id"], current["when"], 0, None)
+            card["battery"] = record
+            recovered.committed(2, phase="initial")
+            self.assertEqual(len(record["u"]), 2)
+            self.assertIsNone(Tracker(path, boot).observe(card, False, True, True,
+                                                           "2612241203", True))
+
+    def test_power_cut_during_usage_finishes_old_boot_before_new_one(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            boot = folder / "boot"
+            path = folder / "session.json"
+            boot.write_text("boot-one")
+            record = {"sn": "5516-025", "fu": "2612241200", "cc": 0, "n": 0, "u": []}
+            card = {"uid": "A1", "battery": record}
+            old = Tracker(path, boot)
+            initial = old.observe(card, False, True, True, "2612241200", True)
+            record = upsert_robot_usage(record, initial["id"], initial["when"], 0, None)
+            card["battery"] = record
+            old.committed(1, phase="initial")
+            old.observe(card, True, True, True, "2612241201", True)
+            old.accept_driver({"protocol": 1, "driverVersion": "1.9.0",
+                               "runId": "old", "seq": 1, "energyKj": 2.0}, True, "1.9.0")
+            old.accept_driver({"protocol": 1, "driverVersion": "1.9.0",
+                               "runId": "old", "seq": 2, "energyKj": 4.0}, True, "1.9.0")
+            old._save(force=True)  # Simulate the periodic session snapshot reaching storage.
+            boot.write_text("boot-two")
+            recovered = Tracker(path, boot)
+            recovered.accept_driver({"protocol": 1, "driverVersion": "1.9.0",
+                                     "runId": "new", "seq": 1, "energyKj": 10.0},
+                                    True, "1.9.0")
+            self.assertIsNone(recovered.observe(card, True, True, False,
+                                                "2612241300", True))
+            previous = recovered.observe(card, False, True, False,
+                                         "2612241301", True)
+            self.assertEqual((previous["phase"], previous["id"], previous["energyKj"]),
+                             ("final", 1, 2.0))
+            record = upsert_robot_usage(record, 1, previous["when"],
+                                        previous["energyKj"], None)
+            card["battery"] = record
+            recovered.committed(1, phase="final")
+            current = recovered.observe(card, False, True, False,
+                                        "2612241302", True)
+            self.assertEqual((current["phase"], current["id"]), ("initial", 2))
+
+    def test_recovery_skips_old_entry_when_tag_was_used_elsewhere(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            boot = folder / "boot"
+            path = folder / "session.json"
+            boot.write_text("boot-one")
+            record = {"sn": "5516-025", "fu": "2612241200", "cc": 0, "n": 0, "u": []}
+            card = {"uid": "A1", "battery": record}
+            old = Tracker(path, boot)
+            initial = old.observe(card, False, True, True, "2612241200", True)
+            record = upsert_robot_usage(record, initial["id"], initial["when"], 0, None)
+            old.committed(1, phase="initial")
+            old.observe({"uid": "A1", "battery": record}, True, True, True,
+                        "2612241201", True)
+            # Another tracker added an entry while this SystemCore was off.
+            record = upsert_robot_usage(record, 2, "2612241259", 5, 12.0)
+            boot.write_text("boot-two")
+            recovered = Tracker(path, boot)
+            current = recovered.observe({"uid": "A1", "battery": record},
+                                        False, True, True, "2612241300", True)
+            self.assertEqual((current["phase"], current["id"]), ("initial", 3))
+            self.assertIn("used elsewhere", recovered.status(True)["recoveryConflict"])
+            self.assertIn("latest usage ID 2", recovered.take_recovery_conflict())
+            self.assertIsNone(recovered.take_recovery_conflict())
+            self.assertFalse(recovered.owns_intent({"uid": "A1", "id": 1,
+                                                    "bootId": "boot-one"}))
+            self.assertTrue(recovered.owns_intent(current))
+
+    def test_recovery_rechecks_latest_id_before_writing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            boot = folder / "boot"
+            path = folder / "session.json"
+            boot.write_text("boot-one")
+            record = {"sn": "5516-025", "fu": "2612241200", "cc": 0, "n": 0, "u": []}
+            card = {"uid": "A1", "battery": record}
+            old = Tracker(path, boot)
+            initial = old.observe(card, False, True, True, "2612241200", True)
+            record = upsert_robot_usage(record, initial["id"], initial["when"], 0, None)
+            old.committed(1, phase="initial")
+            old.observe({"uid": "A1", "battery": record}, True, True, True,
+                        "2612241201", True)
+            boot.write_text("boot-two")
+            recovered = Tracker(path, boot)
+            intent = recovered.observe({"uid": "A1", "battery": record},
+                                       False, True, True, "2612241300", True)
+            self.assertTrue(intent["recovery"])
+            changed = upsert_robot_usage(record, 2, "2612241259", 5, 12.0)
+            self.assertFalse(recovered.validate_recovery(intent, changed))
+            self.assertIn("latest usage ID 2", recovered.status(True)["recoveryConflict"])
+            self.assertFalse(recovered.owns_intent(intent))
+
     def test_queue_keeps_latest_record_per_tag_and_merges_auto_intent(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "queue.json"

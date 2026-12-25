@@ -59,6 +59,32 @@ class Tracker:
         self._energy_data_available = False
         self._driver_reported_version = None
         self._driver_version_mismatch = False
+        self._recovery_conflict = None
+        self._unreported_recovery_conflict = None
+
+    @staticmethod
+    def _latest_usage(record: dict) -> dict | None:
+        usage = record["u"]
+        return usage[-1] if usage else None
+
+    def _recovery_matches(self, record: dict) -> bool:
+        latest = self._latest_usage(record)
+        latest_id = latest["i"] if latest else 0
+        session_id = self.session["id"]
+        expected_ids = ({session_id} if self.session.get("entryWritten") else
+                        {session_id - 1, session_id})
+        return latest_id in expected_ids and (latest_id != session_id or latest["d"] == 1)
+
+    def _skip_recovery(self, record: dict):
+        latest = self._latest_usage(record)
+        latest_id = latest["i"] if latest else 0
+        self._recovery_conflict = (
+            f"Battery may have been used elsewhere: latest usage ID {latest_id} "
+            f"does not match pending boot entry {self.session['id']}. "
+            "Skipped recovery of the previous boot")
+        self._unreported_recovery_conflict = self._recovery_conflict
+        self.session = None
+        self._save(force=True)
 
     def _save(self, force: bool = False):
         now = monotonic()
@@ -109,7 +135,8 @@ class Tracker:
             self._driver_power = power
             self._energy_data_available = power is not None or energy is not None
             session = self.session
-            if session is not None and session["pending"] and enabled is True:
+            if (session is not None and session["pending"] and enabled is True
+                    and session.get("bootId") == self.boot_id):
                 if power is not None or energy is not None:
                     session["energyMeasured"] = True
                 if voltage is not None and voltage > 0:
@@ -140,16 +167,32 @@ class Tracker:
                 return None
             card_uid = card.get("uid") if card else None
             if self.session and card_uid and card_uid != self.session["uid"]:
-                if not self.session["pending"]:
+                if not (self.session["pending"] or self.session.get("bootPlaceholderPending")):
                     self.session = None
                     self._save(force=True)
                 else:
                     return None
-            if (write_on_boot and self.session and card_uid == self.session["uid"]
-                    and self.session.get("bootId") != self.boot_id
-                    and not self.session["pending"]):
-                self.session = None
-                self._save(force=True)
+            if self.session and self.session.get("bootId") != self.boot_id:
+                # Finish the previous boot's entry before allocating this boot's ID.
+                # A hard power cut can happen before either its initial or final write.
+                if self.session["pending"] or self.session.get("bootPlaceholderPending"):
+                    if card_uid == self.session["uid"] and card:
+                        if not self._recovery_matches(card["battery"]):
+                            self._skip_recovery(card["battery"])
+                    if self.session is not None:
+                        if (enabled is not False or card_uid != self.session["uid"]
+                                or monotonic() < self._retry_after):
+                            return None
+                        if self.session["pending"]:
+                            return {**self.session, "phase": "final", "recovery": True}
+                        return {"uid": self.session["uid"], "serial": self.session["serial"],
+                                "id": self.session["id"], "when": "0000000000",
+                                "energyKj": 0.0, "minimumVoltageV": None,
+                                "phase": "initial", "bootId": self.session.get("bootId"),
+                                "recovery": True}
+                if self.session is not None:
+                    self.session = None
+                    self._save(force=True)
             if card and card.get("battery", {}).get("sn"):
                 if self.session is None and (enabled is True or write_on_boot):
                     record = card["battery"]
@@ -160,6 +203,7 @@ class Tracker:
                                     "energyKj": 0.0, "minimumVoltageV": None,
                                     "pending": enabled is True,
                                     "bootPlaceholderPending": write_on_boot,
+                                    "entryWritten": False,
                                     "bootId": self.boot_id, "hasEnabled": enabled is True,
                                     "driverRunId": None, "driverEnergyLast": None,
                                     "energyMeasured": False}
@@ -186,13 +230,14 @@ class Tracker:
                 return {"uid": self.session["uid"], "serial": self.session["serial"],
                         "id": self.session["id"], "when": "0000000000",
                         "energyKj": 0.0, "minimumVoltageV": None,
-                        "phase": "initial"}
+                        "phase": "initial", "bootId": self.session.get("bootId")}
             return None
 
     def committed(self, session_id: int, serial: str | None = None,
                   phase: str = "final"):
         with self.lock:
             if self.session and self.session["id"] == session_id:
+                self.session["entryWritten"] = True
                 if phase == "initial":
                     self.session["bootPlaceholderPending"] = False
                 else:
@@ -211,7 +256,32 @@ class Tracker:
         with self.lock:
             self.session = None
             self._retry_after = 0.0
+            self._recovery_conflict = None
+            self._unreported_recovery_conflict = None
             self._save(force=True)
+
+    def take_recovery_conflict(self) -> str | None:
+        with self.lock:
+            conflict = self._unreported_recovery_conflict
+            self._unreported_recovery_conflict = None
+            return conflict
+
+    def owns_intent(self, intent: dict) -> bool:
+        with self.lock:
+            session = self.session
+            return bool(session and session["uid"] == intent.get("uid")
+                        and session["id"] == intent.get("id")
+                        and (intent.get("bootId") is None
+                             or session.get("bootId") == intent["bootId"]))
+
+    def validate_recovery(self, intent: dict, record: dict) -> bool:
+        with self.lock:
+            if not self.owns_intent(intent):
+                return False
+            if intent.get("recovery") and not self._recovery_matches(record):
+                self._skip_recovery(record)
+                return False
+            return True
 
     def pending(self) -> bool:
         with self.lock:
@@ -234,4 +304,5 @@ class Tracker:
                                                 (self._energy_data_available and driver)),
                     "javaDriverConnected": (driver if self._driver_last_seen is not None else None),
                     "driverReportedVersion": self._driver_reported_version,
-                    "driverVersionMismatch": self._driver_version_mismatch}
+                    "driverVersionMismatch": self._driver_version_mismatch,
+                    "recoveryConflict": self._recovery_conflict}

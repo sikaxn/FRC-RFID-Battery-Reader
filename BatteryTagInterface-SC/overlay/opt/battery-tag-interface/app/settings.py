@@ -8,7 +8,7 @@ from threading import Lock
 
 DEFAULTS = {"readerSelection": "auto", "verifyWrites": True, "logging": "normal",
             "operatingMode": "management", "writeOnDisable": True,
-            "writeOnBoot": False, "enforceDriverVersion": True}
+            "writeOnBoot": True, "enforceDriverVersion": True}
 SETTINGS_PATH = Path(os.environ.get("BATTERY_TAG_SETTINGS_PATH", "/var/lib/battery-tag-interface/settings.json"))
 
 

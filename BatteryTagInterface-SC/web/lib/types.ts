@@ -44,6 +44,7 @@ export type ServiceStatus = {
   driverExpectedVersion: string;
   driverReportedVersion: string | null;
   driverVersionMismatch: boolean;
+  recoveryConflict: string | null;
   expectedTagUid: string | null;
   currentTagUid: string | null;
   tagSwapped: boolean;

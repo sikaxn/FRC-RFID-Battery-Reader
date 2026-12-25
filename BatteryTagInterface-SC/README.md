@@ -38,7 +38,7 @@ by the existing Python service. There is no Node.js process on SystemCore.
 - **Tag Maintenance** initializes tags, edits battery records and usage history,
   records manual usage, exports and restores JSON backups, and verifies a
   read-back. Raw NDEF and user-area diagnostics are collapsed under Advanced.
-- **Settings** saves operating mode, optional boot and disable writes, reader
+- **Settings** saves operating mode, boot and disable writes, reader
   selection, read-back verification, and logging. Other write triggers are planned.
 - **Help** links the phone apps and legacy tag references and downloads the
   bundled WPILib robot example ZIP.
@@ -73,10 +73,14 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
   Swapping to another UID blocks writes until the user explicitly overrides it
   on Battery Tag. Initialization can prepare a compatible blank tag and makes
   it active. The active UID persists across service restarts in the same boot.
-- Optional **write record upon boot** follows the original ESP32 flow: after
-  detecting a tag with the robot disabled, the service writes a zeroed robot
-  usage entry. A later disable write updates that same entry. It is off by
-  default and still uses the shared 10-second write limit.
+- **New usage entry each boot** is on by default in automatic mode. Like the
+  ESP32 firmware, the service writes a zeroed robot entry when it detects the
+  tag, then updates that entry after disable. A hard power cut leaves the
+  initial entry on the tag; on the next boot, the service finishes a saved
+  pending entry before allocating the new boot's ID. The shared 10-second
+  physical write limit still applies. If the tag's latest usage ID no longer
+  matches the saved entry, recovery is skipped and Status warns that the
+  battery may have been used elsewhere.
 
 ## SystemCore status and time
 
@@ -142,7 +146,7 @@ cd .\BatteryTagInterface-SC
 `SDK_DIR` set if the SDK is elsewhere. The cross build downloads pinned
 PC/SC-Lite and CCID source archives into the ignored
 `build/vendor/` cache, verifies their SHA-256 hashes, compiles them with the SDK,
-and produces `dist/battery-tag-interface_1.8.0_aarch64.ipk` locally. The build
+and produces `dist/battery-tag-interface_1.9.0_aarch64.ipk` locally. The build
 also stages RobotPy NTCore's Python 3.13 ARM64 wheels under the package's
 private directory. It bundles `service/driver-example` as a ZIP served from
 Help, omitting local Gradle build output.

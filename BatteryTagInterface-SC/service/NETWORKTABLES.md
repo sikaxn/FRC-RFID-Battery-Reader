@@ -14,13 +14,14 @@ address on port `6810` from another device. Topics below are under
 
 | Topic | NT type | Value |
 | --- | --- | --- |
-| `Service/Version` | String | Installed service version, currently `1.8.0` |
+| `Service/Version` | String | Installed service version, currently `1.9.0` |
 | `Service/Protocol` | Integer | `1` |
 | `Service/PendingWrite` | Boolean | An automatic or queued tag write remains |
 | `Service/QueuedWrite` | Boolean | A write is in the queue |
 | `Service/WriteInProgress` | Boolean | NFC write is underway |
 | `Service/DriverVersionMismatch` | Boolean | Version check rejected a driver sample |
 | `Service/TagSwapped` | Boolean | A different UID appeared during this boot |
+| `Service/RecoveryConflict` | String | Why a prior boot's pending usage was skipped, or empty |
 | `Tag/Present` | Boolean | A valid initialized battery tag is present |
 | `Tag/UID` | String | Current valid tag UID, or empty |
 | `Tag/SerialNumber` | String | Battery serial, or empty |
@@ -57,7 +58,7 @@ program is running. Publish `Sequence` **last**; it marks a complete sample.
 
 | Topic | NT type | Value |
 | --- | --- | --- |
-| `Version` | String | `1.8.0` when version enforcement is enabled |
+| `Version` | String | `1.9.0` when version enforcement is enabled |
 | `RunId` | String | New stable ID, 1–64 characters, for each robot program run |
 | `Sequence` | Integer | Increasing nonnegative number; publish last |
 | `VoltageV` | Double | Battery voltage in V, or `-1` if unavailable |
@@ -94,7 +95,7 @@ If a single atomic driver sample is easier, publish a String containing JSON
 to `/BatteryTracker/Driver` instead of the typed driver topics:
 
 ```json
-{"protocol":1,"driverVersion":"1.8.0","runId":"robot-run-123","seq":42,"voltageV":13.8,"powerW":420.0}
+{"protocol":1,"driverVersion":"1.9.0","runId":"robot-run-123","seq":42,"voltageV":13.8,"powerW":420.0}
 ```
 
 Fields `voltageV`, `powerW`, and `energyKj` are optional. `protocol`, `runId`,

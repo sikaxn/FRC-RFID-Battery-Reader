@@ -14,7 +14,7 @@ import org.wpilib.networktables.StringSubscriber;
 
 /** Optional robot client for the Battery Tracker service on SystemCore. */
 public final class BatteryTracker implements AutoCloseable {
-  public static final String DRIVER_VERSION = "1.8.0";
+  public static final String DRIVER_VERSION = "1.9.0";
 
   public record Snapshot(boolean tagPresent, String serial, String firstUse,
       int chargeCycles, int statusCode, Integer sessionId,
