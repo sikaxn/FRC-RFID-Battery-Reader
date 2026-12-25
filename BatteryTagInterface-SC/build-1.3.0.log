@@ -1,0 +1,250 @@
+
+added 32 packages, and audited 33 packages in 24s
+
+5 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+
+> battery-tag-interface-web@1.3.0 build
+> next build
+
+▲ Next.js 16.5.3 (Turbopack)
+✓ Running next.config.ts took 72ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 219ms
+  Running TypeScript ...
+  Finished TypeScript in 2.4s ...
+  Collecting page data using 6 workers ...
+  Generating static pages using 6 workers (0/5) ...
+  Generating static pages using 6 workers (1/5) 
+  Generating static pages using 6 workers (2/5) 
+  Generating static pages using 6 workers (3/5) 
+✓ Generating static pages using 6 workers (5/5) in 355ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /maintenance
+└ ○ /settings
+
+
+○  (Static)  prerendered as static content
+
+pcsc-lite-2.5.1.tar.xz: OK
+ccid-1.8.2.tar.xz: OK
+The Meson build system
+Version: 1.3.2
+Source dir: /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1
+Build dir: /tmp/battery-tag-build.TIJ6Qoqj/pcsc-build
+Build type: cross build
+Project name: pcsc-lite
+Project version: 2.5.1
+C compiler for the host machine: /opt/systemcorebeta-aarch64-toolchain/bin/aarch64-buildroot-linux-gnu-gcc (gcc 14.3.0 "aarch64-buildroot-linux-gnu-gcc.br_real (Buildroot 2025.11.3) 14.3.0")
+C linker for the host machine: /opt/systemcorebeta-aarch64-toolchain/bin/aarch64-buildroot-linux-gnu-gcc ld.bfd 2.43.1
+C compiler for the build machine: cc (gcc 13.3.0 "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0")
+C linker for the build machine: cc ld.bfd 2.42
+Build machine cpu family: x86_64
+Build machine cpu: x86_64
+Host machine cpu family: aarch64
+Host machine cpu: aarch64
+Target machine cpu family: aarch64
+Target machine cpu: aarch64
+Checking for function "getrandom" : YES 
+Checking for function "getopt_long" : YES 
+Checking whether type "struct dirent" has member "d_type" : YES 
+Program flex found: YES (/usr/bin/flex)
+Run-time dependency threads found: YES
+Found pkg-config: YES (/opt/systemcorebeta-aarch64-toolchain/bin/pkg-config) 2.3.0
+Run-time dependency libudev found: YES 257
+Checking for function "secure_getenv" : YES 
+Library dl found: YES
+Checking for function "socket" : YES 
+Configuring config.h using configuration
+Configuring pcsclite.h using configuration
+Configuring pcscd.h using configuration
+Configuring pcscd.socket using configuration
+Configuring pcscd.service using configuration
+../../../../../../../../tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/meson.build:336: WARNING: The variable(s) 'requires_polkit' in the input file 'etc/pcscd.service.in' are not present in the given configuration data.
+Configuring pcscd.8 using configuration
+Configuring doxygen.conf using configuration
+Program doxygen found: NO
+../../../../../../../../tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/meson.build:377: WARNING: Documentation disabled without doxygen
+Build targets in project: 7
+
+pcsc-lite 2.5.1
+
+  User defined options
+    Cross files    : /tmp/battery-tag-build.TIJ6Qoqj/cross.ini
+    buildtype      : release
+    default_library: shared
+    libdir         : lib
+    prefix         : /opt/battery-tag-interface
+    sbindir        : sbin
+    sysconfdir     : /opt/battery-tag-interface/etc
+    ipcdir         : /run/battery-tag-pcscd
+    libsystemd     : false
+    libudev        : true
+    libusb         : false
+    polkit         : false
+    serial         : false
+    serialconfdir  : /opt/battery-tag-interface/etc/reader.conf.d
+    usb            : true
+    usbdropdir     : /opt/battery-tag-interface/drivers
+
+Found ninja-1.11.1 at /usr/bin/ninja
+ninja: Entering directory `/tmp/battery-tag-build.TIJ6Qoqj/pcsc-build'
+[1/46] Generating 'pcscd.p/configfile.c'
+[2/46] Generating 'pcscd.p/tokenparser.c'
+[3/46] Compiling C object pcscd.p/src_hotplug_libusb.c.o
+[4/46] Compiling C object pcscd.p/src_hotplug_generic.c.o
+[5/46] Compiling C object pcscd.p/src_auth.c.o
+[6/46] Compiling C object pcscd.p/src_atrhandler.c.o
+[7/46] Compiling C object pcscd.p/src_dyn_unix.c.o
+[8/46] Compiling C object pcscd.p/src_prothandler.c.o
+[9/46] Compiling C object pcscd.p/src_sys_unix.c.o
+[10/46] Compiling C object pcscd.p/src_ifdwrapper.c.o
+[11/46] Compiling C object pcscd.p/src_winscard_msg.c.o
+[12/46] Compiling C object pcscd.p/src_debuglog.c.o
+[13/46] Compiling C object pcscd.p/src_winscard_msg_srv.c.o
+[14/46] Compiling C object pcscd.p/src_eventhandler.c.o
+[15/46] Compiling C object libpcsclite.so.1.p/src_g_defines.c.o
+[16/46] Compiling C object libpcsclite.so.1.p/src_error.c.o
+[17/46] Compiling C object pcscd.p/src_utils.c.o
+[18/46] Compiling C object libpcsclite.so.1.p/src_sys_unix.c.o
+[19/46] Compiling C object pcscd.p/src_pcscdaemon.c.o
+[20/46] Compiling C object libpcsclite_real.so.1.p/src_debug.c.o
+[21/46] Compiling C object libpcsclite.so.1.p/src_libredirect.c.o
+[22/46] Compiling C object libpcsclite_real.so.1.p/src_utils.c.o
+[23/46] Compiling C object pcscd.p/src_hotplug_libudev.c.o
+[24/46] Compiling C object libpcsclite_real.so.1.p/src_sys_unix.c.o
+[25/46] Compiling C object libpcsclite_fake.so.p/src_libfake.c.o
+[26/46] Compiling C object libpcscspy.so.0.p/src_sys_unix.c.o
+[27/46] Compiling C object libpcsclite_real.so.1.p/src_winscard_msg.c.o
+[28/46] Compiling C object pcscd.p/meson-generated_configfile.c.o
+[29/46] Compiling C object pcscd.p/meson-generated_tokenparser.c.o
+[30/46] Compiling C object pcscd.p/src_winscard.c.o
+[31/46] Compiling C object testpcsc.p/src_testpcsc.c.o
+[32/46] Compiling C object pcscd.p/src_readerfactory.c.o
+[33/46] Compiling C object pcsc_demo.p/doc_example_pcsc_demo.c.o
+[34/46] Compiling C object pcscd.p/src_winscard_svc.c.o
+[35/46] Linking target libpcsclite.so.1
+[36/46] Compiling C object libpcscspy.so.0.p/src_spy_libpcscspy.c.o
+[37/46] Linking target libpcsclite_fake.so
+[38/46] Generating symbol file libpcsclite.so.1.p/libpcsclite.so.1.symbols
+[39/46] Compiling C object pcscd.p/src_simclist.c.o
+[40/46] Compiling C object libpcsclite_real.so.1.p/src_simclist.c.o
+[41/46] Compiling C object libpcsclite_real.so.1.p/src_winscard_clnt.c.o
+[42/46] Linking target pcsc_demo
+[43/46] Linking target libpcscspy.so.0
+[44/46] Linking target testpcsc
+[45/46] Linking target pcscd
+[46/46] Linking target libpcsclite_real.so.1
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /usr/bin/ninja -C /tmp/battery-tag-build.TIJ6Qoqj/pcsc-build
+ninja: Entering directory `/tmp/battery-tag-build.TIJ6Qoqj/pcsc-build'
+ninja: no work to do.
+Installing pcscd to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/sbin
+Installing libpcsclite.so.1 to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib
+Installing libpcsclite_real.so.1 to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib
+Installing libpcscspy.so.0 to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/src/PCSC/debuglog.h to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/include/PCSC
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/src/PCSC/ifdhandler.h to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/include/PCSC
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/src/PCSC/reader.h to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/include/PCSC
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/src/PCSC/winscard.h to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/include/PCSC
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/src/PCSC/wintypes.h to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/include/PCSC
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/src/spy/pcsc-spy to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/bin
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/src/spy/setup_spy.sh to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/share/doc/pcsc-lite
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/pcsc-spy.1 to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/share/man/man1
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/etc/fr.apdu.pcsclite.metainfo.xml to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/share/metainfo
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/etc/pcscd to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/etc/default
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-build/pcsclite.h to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/include/PCSC
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-build/pcscd.socket to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib/systemd/user
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-build/pcscd.service to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib/systemd/user
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-lite-2.5.1/etc/pcscd-sysusers.conf to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/sysusers.d
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-build/pcscd.8 to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/share/man/man8
+Installing /tmp/battery-tag-build.TIJ6Qoqj/pcsc-build/meson-private/libpcsclite.pc to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib/pkgconfig
+Installing symlink pointing to libpcsclite.so.1 to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib/libpcsclite.so
+Installing symlink pointing to libpcsclite_real.so.1 to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib/libpcsclite_real.so
+Installing symlink pointing to libpcscspy.so.0 to /tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/lib/libpcscspy.so
+The Meson build system
+Version: 1.3.2
+Source dir: /tmp/battery-tag-build.TIJ6Qoqj/ccid-1.8.2
+Build dir: /tmp/battery-tag-build.TIJ6Qoqj/ccid-build
+Build type: cross build
+Project name: ccid
+Project version: 1.8.2
+C compiler for the host machine: /opt/systemcorebeta-aarch64-toolchain/bin/aarch64-buildroot-linux-gnu-gcc (gcc 14.3.0 "aarch64-buildroot-linux-gnu-gcc.br_real (Buildroot 2025.11.3) 14.3.0")
+C linker for the host machine: /opt/systemcorebeta-aarch64-toolchain/bin/aarch64-buildroot-linux-gnu-gcc ld.bfd 2.43.1
+C compiler for the build machine: cc (gcc 13.3.0 "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0")
+C linker for the build machine: cc ld.bfd 2.42
+Build machine cpu family: x86_64
+Build machine cpu: x86_64
+Host machine cpu family: aarch64
+Host machine cpu: aarch64
+Target machine cpu family: aarch64
+Target machine cpu: aarch64
+Checking for function "strlcpy" : YES 
+Checking for function "strlcat" : YES 
+Checking for function "secure_getenv" : YES 
+Checking for function "pthread_condattr_setclock" : YES 
+Found pkg-config: YES (/opt/systemcorebeta-aarch64-toolchain/bin/pkg-config) 2.3.0
+Run-time dependency libpcsclite found: YES 2.5.1
+Run-time dependency libusb-1.0 found: YES 1.0.29
+Run-time dependency zlib found: YES 1.3.2
+Run-time dependency threads found: YES
+Program flex found: YES (/usr/bin/flex)
+Program perl found: YES (/usr/bin/perl)
+Program src/create_Info_plist.pl found: YES (/tmp/battery-tag-build.TIJ6Qoqj/ccid-1.8.2/src/create_Info_plist.pl)
+Configuring config.h using configuration
+Build targets in project: 3
+
+ccid 1.8.2
+
+  User defined options
+    Cross files  : /tmp/battery-tag-build.TIJ6Qoqj/cross.ini
+    buildtype    : release
+    libdir       : lib
+    prefix       : /opt/battery-tag-interface
+    c_args       : -I/tmp/battery-tag-build.TIJ6Qoqj/pcsc-install/opt/battery-tag-interface/include/PCSC
+    enable-extras: false
+    serial       : false
+    udev-rules   : false
+
+Found ninja-1.11.1 at /usr/bin/ninja
+ninja: Entering directory `/tmp/battery-tag-build.TIJ6Qoqj/ccid-build'
+[1/25] Generating 'libccid.so.p/tokenparser.c'
+[2/25] Compiling C object libccid.so.p/src_strlcpy.c.o
+[3/25] Generating 'parse.p/tokenparser.c'
+[4/25] Compiling C object libccid.so.p/src_openct_checksum.c.o
+[5/25] Compiling C object libccid.so.p/src_openct_buffer.c.o
+[6/25] Compiling C object libccid.so.p/src_sys_unix.c.o
+[7/25] Compiling C object libccid.so.p/src_utils.c.o
+[8/25] Compiling C object libccid.so.p/src_towitoko_pps.c.o
+[9/25] Compiling C object parse.p/src_strlcpy.c.o
+[10/25] Compiling C object libccid.so.p/src_towitoko_atr.c.o
+[11/25] Compiling C object parse.p/src_sys_unix.c.o
+[12/25] Compiling C object parse.p/src_debug.c.o
+[13/25] Compiling C object libccid.so.p/src_openct_proto-t1.c.o
+[14/25] Generating Info.plist with a custom command (wrapped by meson to capture output)
+[15/25] Compiling C object libccid.so.p/src_ccid.c.o
+[16/25] Compiling C object libccid.so.p/meson-generated_tokenparser.c.o
+[17/25] Compiling C object parse.p/src_parse.c.o
+[18/25] Compiling C object parse.p/meson-generated_tokenparser.c.o
+[19/25] Compiling C object libccid.so.p/src_simclist.c.o
+[20/25] Compiling C object libccid.so.p/src_ifdhandler.c.o
+[21/25] Compiling C object libccid.so.p/src_ccid_usb.c.o
+[22/25] Compiling C object libccid.so.p/src_commands.c.o
+[23/25] Compiling C object parse.p/src_simclist.c.o
+[24/25] Linking target libccid.so
+[25/25] Linking target parse
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /usr/bin/ninja -C /tmp/battery-tag-build.TIJ6Qoqj/ccid-build
+ninja: Entering directory `/tmp/battery-tag-build.TIJ6Qoqj/ccid-build'
+ninja: no work to do.
+Installing libccid.so to /tmp/battery-tag-build.TIJ6Qoqj/ccid-install/opt/battery-tag-interface/drivers/ifd-ccid.bundle/Contents/Linux
+Installing Info.plist to /tmp/battery-tag-build.TIJ6Qoqj/ccid-install/opt/battery-tag-interface/drivers/ifd-ccid.bundle/Contents
+ar: creating /mnt/c/Users/Nathan/Documents/GitHub/FRC-RFID-Battery-Reader/BatteryTagInterface-SC/battery-tag-interface_1.3.0_aarch64.ipk
+Built /mnt/c/Users/Nathan/Documents/GitHub/FRC-RFID-Battery-Reader/BatteryTagInterface-SC/battery-tag-interface_1.3.0_aarch64.ipk

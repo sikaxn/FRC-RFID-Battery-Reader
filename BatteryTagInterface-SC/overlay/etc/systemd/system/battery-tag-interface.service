@@ -9,6 +9,7 @@ ExecStart=/opt/battery-tag-interface/app/server.py
 Environment=LD_LIBRARY_PATH=/opt/battery-tag-interface/lib
 Restart=on-failure
 RestartSec=2
+StateDirectory=battery-tag-interface
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

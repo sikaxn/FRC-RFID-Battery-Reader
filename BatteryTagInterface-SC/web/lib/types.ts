@@ -1,0 +1,49 @@
+export type BatteryUsage = { i: number; t: string; d: number; e: number; v: number };
+export type BatteryRecord = { sn: string; fu: string; cc: number; n: number; u: BatteryUsage[] };
+export type BatteryRead = {
+  uid: string;
+  battery: BatteryRecord;
+  ndefHex: string;
+  text: string | null;
+  userAreaHex: string;
+};
+export type ReaderStatus = {
+  readers: string[];
+  cardPresent: boolean;
+  uid: string | null;
+  error: string | null;
+};
+export type SystemcoreStatus = {
+  robotEnabled: { enabled: boolean | null; raw?: string; error?: string };
+  robotService: { running: boolean | null; state?: string; substate?: string; pid?: number; error?: string };
+  clock: { valid: boolean | null; source?: string | null; ntpSynced?: boolean; epochMs?: number; error?: string };
+};
+export type LastWrite = { status: "success" | "failed"; time: string; action: string; error: string | null };
+export type ServiceStatus = {
+  version: string;
+  uptimeSeconds: number;
+  authFailures: number;
+  successfulWrites: number;
+  lastWrite: LastWrite | null;
+  writeInProgress: boolean;
+  sessionId: number | null;
+  sessionEnergyKj: number | null;
+  instantPowerW: number | null;
+  pendingWrite: boolean;
+  automaticTracking: boolean;
+  powerDistribution: string | null;
+  javaDriverConnected: boolean | null;
+};
+export type EventItem = { id: number; time: string; level: "info" | "success" | "warning" | "error"; message: string; component: string };
+export type Settings = { readerSelection: string; verifyWrites: boolean; logging: "normal" | "debug" };
+export type SettingsResponse = { settings: Settings; capabilities: Record<string, boolean> };
+
+export const batteryStatusNames = ["Normal", "Practice", "Scrap", "Other"];
+
+export function formatBatteryTime(value: string | null | undefined): string {
+  if (!value || value === "0000000000") return "Time untrusted";
+  if (!/^\d{10}$/.test(value)) return value;
+  const year = 2000 + Number(value.slice(0, 2));
+  const date = new Date(Date.UTC(year, Number(value.slice(2, 4)) - 1, Number(value.slice(4, 6)), Number(value.slice(6, 8)), Number(value.slice(8, 10))));
+  return Number.isNaN(date.valueOf()) ? value : `${date.toLocaleString("en-US", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" })} UTC`;
+}

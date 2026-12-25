@@ -6,6 +6,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSCommandPath
+Push-Location (Join-Path $root 'web')
+try {
+    & npm.cmd ci
+    if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE." }
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw "Next.js build failed with exit code $LASTEXITCODE." }
+}
+finally { Pop-Location }
 $wslInputPath = $root -replace '\\', '/'
 $linuxPathOutput = & wsl.exe -d $Distro -- wslpath -a $wslInputPath
 if ($LASTEXITCODE -ne 0 -or !$linuxPathOutput) { throw 'Could not locate this project in WSL.' }

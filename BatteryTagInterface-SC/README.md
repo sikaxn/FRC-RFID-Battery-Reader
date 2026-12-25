@@ -17,7 +17,9 @@ install a kernel module, a global library, or a generic `pcscd.service`.
 
 Before removal, `prerm` stops and disables both package-owned services. The
 earlier 1.0.x package left `pcscd.service` enabled, so an uninstall left a
-dangling service link.
+dangling service link. The IPK data archive lists only package-owned paths, so
+opkg does not register `.` or shared parent directories such as `/etc` and
+`/opt` as package files.
 
 The ACR122U is a userspace USB CCID device (`072f:2200`). CTRE's CANivore IPKs
 provide kernel modules for CAN hardware, so their module loading steps are not
@@ -26,15 +28,24 @@ service lifecycle.
 
 ## Use
 
-Open the package from Systemcore's Package Manager, or browse directly to port
-7520. **Refresh reader test** shows whether PC/SC sees an ACR122U and whether a
-card is present. **Read NDEF** returns the UID, raw NDEF message hex, decoded
-text record when applicable, and the complete MIFARE user area.
+Open the package from SystemCore's Package Manager, or browse directly to port
+7520. The three-page Next.js interface is exported as static files and served
+by the existing Python service. There is no Node.js process on SystemCore.
 
-For a raw NDEF write, paste a complete NDEF message in hexadecimal. For example
-`D1010B5402656E48656C6C6F` is a Text record containing `Hello`. The app adds
-the NDEF TLV and terminator; do not paste the TLV wrapper. The text writer is
-useful for the compact JSON battery records used by BatteryTagReader-python.
+- **Status** shows the tag record, reader, robot, and service signals, plus a
+  rolling event log, authentication failures, successful writes, package
+  version, session ID, and instantaneous power. Fields without a live source
+  show `—` or `Unavailable`; the optional Java driver is neutral.
+- **Maintenance** initializes tags, edits battery records and usage history,
+  records manual usage, exports and restores JSON backups, and verifies a
+  read-back. Raw NDEF and user-area diagnostics are collapsed under Advanced.
+- **Settings** saves reader selection, read-back verification, and logging.
+  Automatic tracking, PD discovery and selection, write strategy, voltage and
+  energy data sources, and retries are visible but disabled until the service
+  implements them. Write strategy and energy data source are separate controls.
+
+For raw NDEF writing, enter a complete NDEF message in hexadecimal without the
+TLV wrapper. The service adds the NDEF TLV and terminator.
 
 ## Battery-tag workflow
 
@@ -46,8 +57,32 @@ useful for the compact JSON battery records used by BatteryTagReader-python.
   `3` other), and the newest 14 usage records.
 - **Record robot use** appends a robot event; **Record charged** appends a
   charger event and increments cycle count. Both optionally record voltage.
-- The JSON editor supports controlled metadata/history correction, while raw
-  NDEF tools remain available for interoperability testing.
+- The record editor supports metadata/history correction. The web interface
+  and API reject manual writes while the robot is enabled or its enable state
+  is unavailable. Writes are serialized and read-back verification is on by
+  default.
+
+## SystemCore status and time
+
+`GET /api/systemcore/status` returns three independent, read-only signals:
+
+- `robotEnabled.enabled` comes from `/dev/mrccan/enabledro` (`true`, `false`, or
+  `null` if unreadable). It does not initialize WPILib HAL.
+- `robotService.running` comes from the `robot.service` systemd process state.
+  It does not prove that the robot code's periodic loop is healthy.
+- `clock.valid` and `clock.source` come from SystemCore's local
+  `http://127.0.0.1:4802/api/time` endpoint. `clock_valid` is authoritative;
+  an RTC can be valid when `ntp_synced` is false.
+
+Status and Maintenance refresh these signals every three seconds. Failed reads report
+`null` rather than incorrectly treating an unavailable source as disabled or
+stopped. Initializing a tag and recording manual usage use the legacy
+`0000000000` timestamp when the SystemCore clock is untrusted or its time API
+is unavailable. The battery JSON format is unchanged.
+
+These signals are the first integration step for automatic tracking. This
+version still performs tag writes only in response to explicit API or web
+requests; it does not create automatic usage sessions or measure PD energy yet.
 
 ## Build the IPK
 
@@ -62,17 +97,19 @@ Extract `systemcorebeta-aarch64-toolchain.tar.gz` to
 sudo apt-get install meson ninja-build pkg-config flex curl binutils
 ```
 
-Then, from Windows:
+Install Node.js on the build PC. Then, from Windows:
 
 ```powershell
 cd .\BatteryTagInterface-SC
 .\build.ps1
 ```
 
-On Linux, run `./build-cross.sh` with `SDK_DIR` set if the SDK is elsewhere.
-The build downloads pinned PC/SC-Lite and CCID source archives into the ignored
+`build.ps1` runs `npm ci` and exports the Next.js site first. On Linux, build
+`web/` with `npm ci && npm run build`, then run `./build-cross.sh` with
+`SDK_DIR` set if the SDK is elsewhere. The cross build downloads pinned
+PC/SC-Lite and CCID source archives into the ignored
 `.vendor/` cache, verifies their SHA-256 hashes, compiles them with the SDK,
-and produces `battery-tag-interface_1.1.0_aarch64.ipk` locally.
+and produces `battery-tag-interface_1.3.1_aarch64.ipk` locally.
 
 Install the IPK in the SystemCore Package Manager or with `sudo opkg install`
 on the target.

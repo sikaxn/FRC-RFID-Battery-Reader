@@ -18,10 +18,10 @@ def normalize(value: dict | None) -> dict:
     result["u"] = result["u"][-MAX_USAGE:]
     return result
 
-def add_usage(record: dict, device: int, extra=0, voltage=0) -> dict:
+def add_usage(record: dict, device: int, extra=0, voltage=0, when: str | None = None) -> dict:
     result = normalize(record)
     next_id = max((item["i"] for item in result["u"]), default=0) + 1
-    result["u"].append({"i": next_id, "t": timestamp(), "d": int(device), "e": int(extra), "v": voltage})
+    result["u"].append({"i": next_id, "t": timestamp() if when is None else when, "d": int(device), "e": int(extra), "v": voltage})
     result["u"] = result["u"][-MAX_USAGE:]
     if int(device) == 2: result["cc"] += 1
     return result

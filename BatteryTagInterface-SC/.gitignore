@@ -5,6 +5,10 @@ third_party/
 .package-stage/
 *.ipk
 __pycache__/
+web/node_modules/
+web/.next/
+web/out/
+web/.env.local
 
 # Legacy build artifacts may still exist in old working trees. They are never
 # copied into the new package.

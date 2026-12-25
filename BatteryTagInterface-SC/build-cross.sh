@@ -10,6 +10,10 @@ target=aarch64-buildroot-linux-gnu
 sysroot=$sdk_dir/$target/sysroot
 prefix=/opt/battery-tag-interface
 vendor=$root/.vendor
+test -f "$root/web/out/index.html" || {
+    echo "Next.js export missing. Run build.ps1 or build web with npm ci && npm run build first." >&2
+    exit 1
+}
 
 test -x "$sdk_dir/bin/$target-gcc" || {
     echo "SystemCore beta SDK not found at $sdk_dir" >&2
@@ -100,13 +104,14 @@ meson compile -C "$work/ccid-build"
 meson install -C "$work/ccid-build" --destdir "$work/ccid-install"
 
 stage=$work/package
-mkdir -p "$stage$prefix/app" "$stage$prefix/lib" "$stage$prefix/sbin" \
+mkdir -p "$stage$prefix/app" "$stage$prefix/web" "$stage$prefix/lib" "$stage$prefix/sbin" \
     "$stage$prefix/drivers" "$stage$prefix/licenses" \
     "$stage/etc/systemd/system" "$stage/CONTROL"
-for file in overlay/opt/battery-tag-interface/app/*.py \
-    overlay/opt/battery-tag-interface/app/*.html; do
+for file in overlay/opt/battery-tag-interface/app/*.py; do
     sed 's/\r$//' "$file" > "$stage$prefix/app/$(basename "$file")"
 done
+cp -a web/out/. "$stage$prefix/web/"
+sed -n 's/^Version: //p' control/control > "$stage$prefix/app/version.txt"
 cp -a overlay/opt/battery-tag-interface/icon.png "$stage$prefix/icon.png"
 cp -a "$work/pcsc-lite-2.5.1/COPYING" "$stage$prefix/licenses/pcsc-lite-COPYING"
 cp -a "$work/ccid-1.8.2/COPYING" "$stage$prefix/licenses/ccid-COPYING"
@@ -141,7 +146,10 @@ printf '2.0\n' > "$work/debian-binary"
 tar --sort=name --owner=0 --group=0 --numeric-owner \
     -czf "$work/control.tar.gz" -C "$stage/CONTROL" .
 tar --sort=name --owner=0 --group=0 --numeric-owner \
-    -czf "$work/data.tar.gz" --exclude=./CONTROL -C "$stage" .
+    -czf "$work/data.tar.gz" -C "$stage" \
+    etc/systemd/system/battery-tag-interface.service \
+    etc/systemd/system/battery-tag-pcscd.service \
+    opt/battery-tag-interface
 rm -f -- "$output"
 ar q "$output" "$work/debian-binary" "$work/control.tar.gz" "$work/data.tar.gz"
 echo "Built $output"
