@@ -73,6 +73,29 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
   Swapping to another UID blocks writes until the user explicitly overrides it
   on Battery Tag. Initialization can prepare a compatible blank tag and makes
   it active. The active UID persists across service restarts in the same boot.
+- The ACR122U's automatic card-detection buzzer is disabled when the reader
+  connects. Solid green means a tag is ready; solid red with no tag means the
+  reader is idle in tag management mode. Solid amber means writing. Slow amber
+  pulses mean the service is waiting for a tag or queued work needs attention.
+  Fast fault pulses mean a tag, write, driver version, or robot-state fault.
+  The Status page gives the exact reason and Help contains the full legend.
+  A valid tag gives one short beep, a successful write two short beeps, and a
+  tag/read/write fault one long beep (limited to one every 30 seconds).
+  Waiting and queued work are silent. Settings has test beep and LED color
+  controls that work without a tag. Feedback commands are
+  serialized with tag operations; a reader control failure cannot fail a tag
+  read or write. `POST /api/reader/feedback` accepts `{ "action": "beep" }`
+  or `{ "action": "led", "color": "green" }` (also red, amber, off),
+  or `{ "action": "flash", "color": "amber" }` (also red).
+  `{ "action": "state" }` reads the reader-reported LED color without changing
+  it. With no tag, the ACR122U's automatic tag polling restores its default
+  red light. The indicator uses that red as the background for short amber
+  pulses rather than continuously reasserting a color. Slow pulses signal a
+  wait; fast pulses signal a fault. With a tag present, the light persists and
+  commands are sent only when the color or flash phase changes. Tag I/O takes
+  priority over light commands; polling remains enabled.
+  This uses the private CCID driver's escape option for no-card control and
+  does not change the SystemCore-wide PC/SC driver.
 - **New usage entry each boot** is on by default in automatic mode. Like the
   ESP32 firmware, the service writes a zeroed robot entry when it detects the
   tag, then updates that entry after disable. A hard power cut leaves the
@@ -146,7 +169,7 @@ cd .\BatteryTagInterface-SC
 `SDK_DIR` set if the SDK is elsewhere. The cross build downloads pinned
 PC/SC-Lite and CCID source archives into the ignored
 `build/vendor/` cache, verifies their SHA-256 hashes, compiles them with the SDK,
-and produces `dist/battery-tag-interface_1.9.0_aarch64.ipk` locally. The build
+and produces `dist/battery-tag-interface_1.11.2_aarch64.ipk` locally. The build
 also stages RobotPy NTCore's Python 3.13 ARM64 wheels under the package's
 private directory. It bundles `service/driver-example` as a ZIP served from
 Help, omitting local Gradle build output.

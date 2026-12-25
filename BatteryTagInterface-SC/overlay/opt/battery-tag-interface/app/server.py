@@ -19,6 +19,8 @@ from ndef import (initialize_classic_1k, parse_text_record, read_user_area,
                   write_user_area)
 from nt_link import NtLink
 from pcsc import Pcsc, PcscError
+import reader_feedback
+from reader_indicator import ReaderIndicator, choose_light
 from runtime import RuntimeStatus
 from settings import STORE
 from tracker import DriverVersionMismatch, Tracker
@@ -35,7 +37,9 @@ TRACKER = Tracker()
 WRITE_LIMITER = WriteLimiter()
 WRITE_QUEUE = WriteQueue()
 BOOT_TAG = BootTagGuard()
+INDICATOR = ReaderIndicator()
 QUEUE_RETRY_AFTER = 0.0
+LAST_ALERT_BEEP_AT = 0.0
 
 
 class ApiError(Exception):
@@ -73,6 +77,37 @@ def note_write_rate(count: int):
                     "tag")
 
 
+def selected_reader() -> str | None:
+    reader = STORE.get()["readerSelection"]
+    return None if reader == "auto" else reader
+
+
+def reader_signal(kind: str, card=None):
+    """Best effort: feedback never changes the outcome of a tag operation."""
+    global LAST_ALERT_BEEP_AT
+    try:
+        if (kind in ("invalid", "error") and LAST_ALERT_BEEP_AT > 0 and
+                monotonic() - LAST_ALERT_BEEP_AT < 30.0):
+            reader_feedback.set_led("red", selected_reader(), card)
+        else:
+            reader_feedback.signal(kind, selected_reader(), card)
+            if kind in ("invalid", "error"):
+                LAST_ALERT_BEEP_AT = monotonic()
+        INDICATOR.invalidate()
+    except (PcscError, OSError) as exc:
+        RUNTIME.observe("readerFeedbackError", str(exc),
+                        f"Reader feedback unavailable: {exc}", "reader")
+
+
+def reader_led(color: str, card=None):
+    try:
+        reader_feedback.set_led(color, selected_reader(), card)
+        INDICATOR.invalidate()
+    except (PcscError, OSError) as exc:
+        RUNTIME.observe("readerFeedbackError", str(exc),
+                        f"Reader feedback unavailable: {exc}", "reader")
+
+
 def operation(fn, action: str | None = None, automatic: bool = False):
     while True:
         if action:
@@ -91,17 +126,28 @@ def operation(fn, action: str | None = None, automatic: bool = False):
     try:
         if action and not automatic:
             manual_write_allowed(allow_pending=action == "Tag initialization")
-        reader = STORE.get()["readerSelection"]
-        card = Pcsc().connect(None if reader == "auto" else reader)
+        card = Pcsc().connect(selected_reader())
         try:
             if action and action != "Tag initialization":
-                valid = read_known_battery(card)
+                try:
+                    valid = read_known_battery(card)
+                except BatteryTagFormatError:
+                    reader_signal("invalid", card)
+                    raise
                 BOOT_TAG.require(valid["uid"])
             if action:
                 note_write_rate(WRITE_LIMITER.reserve())
                 RUNTIME.begin_write(action)
                 started = True
-            result = fn(card)
+                reader_led("amber", card)
+            try:
+                result = fn(card)
+            except Exception:
+                if started:
+                    reader_signal("error", card)
+                raise
+            if started:
+                reader_signal("written", card)
         finally:
             card.close()
         if started:
@@ -167,6 +213,23 @@ def read_battery(card) -> dict:
 def read_known_battery(card) -> dict:
     result = read_battery(card)
     BOOT_TAG.observe_valid(result["uid"], result["battery"]["sn"])
+    return result
+
+
+def scan_known_battery(card, announce_success: bool, announce_failure: bool) -> dict:
+    try:
+        result = read_known_battery(card)
+    except BatteryTagFormatError:
+        if announce_failure:
+            reader_signal("invalid", card)
+        raise
+    except Exception:
+        if announce_failure:
+            reader_signal("error", card)
+        raise
+    if announce_success:
+        needs_attention = BOOT_TAG.status()["tagSwapped"] or result["battery"]["n"] == 2
+        reader_signal("error" if needs_attention else "identified", card)
     return result
 
 
@@ -246,6 +309,7 @@ def service_status() -> dict:
     if not settings["enforceDriverVersion"]:
         tracker_status["driverVersionMismatch"] = False
     return {**RUNTIME.snapshot(VERSION), **tracker_status, **BOOT_TAG.status(),
+            "readerLight": INDICATOR.snapshot(),
             "driverExpectedVersion": VERSION,
             "automaticPendingWrite": tracker_status["pendingWrite"],
             "pendingWrite": tracker_status["pendingWrite"] or queued > 0,
@@ -260,10 +324,13 @@ def queue_record(build_record, action: str) -> dict:
         raise ApiError("Reader is busy; retry after the current operation", 409)
     try:
         manual_write_allowed()
-        reader = STORE.get()["readerSelection"]
-        card = Pcsc().connect(None if reader == "auto" else reader)
+        card = Pcsc().connect(selected_reader())
         try:
-            present = read_known_battery(card)
+            try:
+                present = read_known_battery(card)
+            except BatteryTagFormatError:
+                reader_signal("invalid", card)
+                raise
             BOOT_TAG.require(present["uid"])
             previous = WRITE_QUEUE.get(present["uid"])
             base = previous["record"] if previous and previous["record"] else present["battery"]
@@ -296,8 +363,7 @@ def override_tag(target_uid: str) -> dict:
     if not NFC_LOCK.acquire(timeout=10.0):
         raise ApiError("Reader is busy; try again", 409)
     try:
-        reader = STORE.get()["readerSelection"]
-        card = Pcsc().connect(None if reader == "auto" else reader)
+        card = Pcsc().connect(selected_reader())
         try:
             present = read_battery(card)
             if present["uid"] != target_uid:
@@ -338,9 +404,12 @@ def process_queued_write(card: dict | None, wait_for_lock: bool = False) -> dict
             return None
         if systemcore_state.enabled_status()["enabled"] is not False:
             return None
-        reader = STORE.get()["readerSelection"]
-        reader_card = Pcsc().connect(None if reader == "auto" else reader)
-        present = read_known_battery(reader_card)
+        reader_card = Pcsc().connect(selected_reader())
+        try:
+            present = read_known_battery(reader_card)
+        except BatteryTagFormatError:
+            reader_signal("invalid", reader_card)
+            raise
         BOOT_TAG.require(present["uid"])
         if present["uid"] != job["uid"] or present["battery"]["sn"] != job["expectedSerial"]:
             raise ApiError("Queued battery identity no longer matches the tag", 409)
@@ -359,9 +428,11 @@ def process_queued_write(card: dict | None, wait_for_lock: bool = False) -> dict
             note_write_rate(WRITE_LIMITER.reserve())
             RUNTIME.begin_write(job["action"])
             started = True
+            reader_led("amber", reader_card)
             result = write_battery(reader_card, desired, automatic=True)
             RUNTIME.finish_write(job["action"])
             started = False
+            reader_signal("written", reader_card)
         WRITE_QUEUE.remove(job["uid"], job["id"])
         if intent:
             TRACKER.committed(intent["id"], desired["sn"], intent.get("phase", "final"))
@@ -375,6 +446,8 @@ def process_queued_write(card: dict | None, wait_for_lock: bool = False) -> dict
         QUEUE_RETRY_AFTER = monotonic() + 5.0
         if started and job is not None:
             RUNTIME.finish_write(job["action"], exc)
+            if reader_card is not None:
+                reader_signal("error", reader_card)
         if job is not None and job.get("autoIntent"):
             TRACKER.failed()
         if "authenticate" in str(exc).lower() or "authenticate" in str(exc.__cause__).lower():
@@ -395,6 +468,11 @@ def tracking_loop():
     next_card_scan = 0.0
     last_record_read = 0.0
     card = None
+    feedback_reader = None
+    feedback_retry_at = 0.0
+    last_scanned_uid = None
+    scan_failed = False
+    scan_failure_kind = None
     while True:
         if link is None and monotonic() >= next_link_attempt:
             try:
@@ -412,16 +490,57 @@ def tracking_loop():
             if now >= next_card_scan:
                 next_card_scan = now + (2.0 if automatic else 5.0)
                 try:
+                    available = Pcsc().readers()
+                    selected = selected_reader() or next((name for name in available if
+                                                         reader_feedback.is_supported(name)),
+                                                        available[0] if available else None)
+                    if selected != feedback_reader and selected and now >= feedback_retry_at:
+                        if NFC_LOCK.acquire(blocking=False):
+                            try:
+                                transport = reader_feedback.configure(selected)
+                                feedback_reader = selected
+                                RUNTIME.event("info", f"ACR122U reader feedback ready ({transport})", "reader")
+                            except (PcscError, OSError) as exc:
+                                feedback_retry_at = now + 30.0
+                                RUNTIME.observe("readerFeedbackSetupError", str(exc),
+                                                f"Reader feedback setup deferred: {exc}", "reader")
+                            finally:
+                                NFC_LOCK.release()
+                    if selected not in available:
+                        feedback_reader = None
+                except (PcscError, OSError):
+                    pass
+                try:
                     present_uid = operation(uid)
                     BOOT_TAG.observe_uid(present_uid)
+                    newly_seen = present_uid != last_scanned_uid
+                    last_scanned_uid = present_uid
                     if (card is None or card["uid"] != present_uid or
                             now - last_record_read >= 30.0):
                         try:
-                            card = operation(read_known_battery)
+                            card = operation(lambda handle: scan_known_battery(
+                                handle, newly_seen, newly_seen or not scan_failed))
                             last_record_read = now
+                            scan_failed = False
+                            scan_failure_kind = None
+                        except BatteryTagFormatError:
+                            scan_failed = True
+                            scan_failure_kind = "invalid"
+                            card = None
                         except Exception:
+                            scan_failed = True
+                            scan_failure_kind = "read_error"
                             card = None
                 except Exception:
+                    if last_scanned_uid is not None:
+                        if NFC_LOCK.acquire(blocking=False):
+                            try:
+                                reader_led("off")
+                            finally:
+                                NFC_LOCK.release()
+                    last_scanned_uid = None
+                    scan_failed = False
+                    scan_failure_kind = None
                     card = None
                     BOOT_TAG.observe_uid(None)
             if link is not None:
@@ -475,6 +594,21 @@ def tracking_loop():
                             "Robot driver connected" if driver_connected is True else
                             "Robot driver disconnected" if driver_connected is False else None,
                             "driver")
+            tracker_state = TRACKER.status(automatic)
+            last_write = RUNTIME.snapshot(VERSION)["lastWrite"]
+            INDICATOR.set_state(choose_light(
+                reader_ready=feedback_reader is not None,
+                automatic=automatic, tag_uid=last_scanned_uid,
+                tag_error=scan_failure_kind, tag_swapped=tag_state["tagSwapped"],
+                battery_status=card["battery"]["n"] if card else None,
+                writing=RUNTIME.snapshot(VERSION)["writeInProgress"],
+                write_failed=bool(last_write and last_write["status"] == "failed"),
+                queued=WRITE_QUEUE.count() > 0,
+                high_write_rate=WRITE_LIMITER.count_last_minute() > 5,
+                recovery_conflict=bool(tracker_state["recoveryConflict"]),
+                driver_mismatch=settings["enforceDriverVersion"] and tracker_state["driverVersionMismatch"],
+                robot_state_unknown=enabled is None), feedback_reader,
+                tag_present=last_scanned_uid is not None)
         except Exception as exc:
             RUNTIME.observe("trackingLoopError", str(exc),
                             f"Tracking loop error: {exc}", "service")
@@ -486,6 +620,22 @@ def tracking_loop():
                 link = None
                 next_link_attempt = monotonic() + 10.0
         sleep(1.0)
+
+
+def indicator_loop():
+    """Refresh attention flashes without slowing robot/session tracking."""
+    retry_after = 0.0
+    while True:
+        if monotonic() >= retry_after and INDICATOR.due() and NFC_LOCK.acquire(blocking=False):
+            try:
+                INDICATOR.apply()
+            except (PcscError, OSError) as exc:
+                retry_after = monotonic() + 5.0
+                RUNTIME.observe("readerIndicatorError", str(exc),
+                                f"Reader light update deferred: {exc}", "reader")
+            finally:
+                NFC_LOCK.release()
+        sleep(0.1)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -550,7 +700,7 @@ class Handler(BaseHTTPRequestHandler):
                     "automaticTracking": True, "writeOnBoot": True,
                     "javaDriver": True, "readerSelection": True,
                     "verifyWrites": True, "logging": True,
-                    "enforceDriverVersion": True}})
+                    "enforceDriverVersion": True, "readerFeedback": True}})
             if path == "/api/read":
                 return self.reply(operation(read_ndef))
             if path == "/api/battery/read":
@@ -579,6 +729,34 @@ class Handler(BaseHTTPRequestHandler):
                 result = STORE.save(data)
                 RUNTIME.event("info", "Service settings updated", "settings")
                 return self.reply({"settings": result})
+            if path == "/api/reader/feedback":
+                action = data.get("action")
+                color = data.get("color")
+                if (action not in ("beep", "led", "flash", "state") or
+                        (action == "led" and color not in reader_feedback.COLORS) or
+                        (action == "flash" and color not in ("red", "amber"))):
+                    raise ValueError("Choose beep, LED state, a solid color, or a red/amber flash")
+                if not NFC_LOCK.acquire(timeout=2.0):
+                    raise ApiError("Reader is busy; try the test again", 409)
+                try:
+                    reader = selected_reader()
+                    if action == "beep":
+                        transport = reader_feedback.test_beep(reader)
+                    elif action == "state":
+                        current_color = reader_feedback.read_led(reader)
+                        transport = "escape"
+                    elif action == "flash":
+                        transport = reader_feedback.set_led(color, reader)
+                        INDICATOR.preview(color, flash=True)
+                    else:
+                        transport = reader_feedback.set_led(color, reader)
+                        INDICATOR.preview(color)
+                finally:
+                    NFC_LOCK.release()
+                return self.reply({"ok": True, "action": action,
+                                   "transport": transport,
+                                   **({"currentColor": current_color} if action == "state" else {}),
+                                   **({"color": color} if action in ("led", "flash") else {})})
             if path == "/api/tag/override":
                 target = data.get("uid")
                 if not isinstance(target, str) or not re.fullmatch(r"[0-9A-F]{8,20}", target):
@@ -663,4 +841,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     Thread(target=tracking_loop, name="battery-tracker", daemon=True).start()
+    Thread(target=indicator_loop, name="reader-indicator", daemon=True).start()
     ThreadingHTTPServer(("", 7520), Handler).serve_forever()

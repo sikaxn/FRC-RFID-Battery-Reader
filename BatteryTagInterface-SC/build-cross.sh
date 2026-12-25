@@ -143,6 +143,17 @@ cp -a "$work/pcsc-install$prefix/sbin/pcscd" "$stage$prefix/sbin/"
 cp -a "$work/pcsc-install$prefix/lib/"libpcsclite.so.1* "$stage$prefix/lib/"
 cp -a "$work/pcsc-install$prefix/lib/"libpcsclite_real.so.1* "$stage$prefix/lib/"
 cp -a "$work/ccid-install$prefix/drivers/ifd-ccid.bundle" "$stage$prefix/drivers/"
+# This private CCID instance needs PC_to_RDR_Escape for ACR122U feedback
+# without a tag. The distro's CCID configuration is not changed.
+python3 - "$stage$prefix/drivers/ifd-ccid.bundle/Contents/Info.plist" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+old = '<key>ifdDriverOptions</key>\n\t<string>0x0000</string>'
+assert text.count(old) == 1, 'Unexpected CCID Info.plist layout'
+path.write_text(text.replace(old, '<key>ifdDriverOptions</key>\n\t<string>0x0001</string>'))
+PY
 for file in overlay/etc/systemd/system/*.service; do
     sed 's/\r$//' "$file" > "$stage/etc/systemd/system/$(basename "$file")"
 done

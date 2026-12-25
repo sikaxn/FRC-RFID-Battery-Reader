@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Activity, AlertTriangle, BatteryCharging, Check, CircleDashed, Clock3, Cpu, Gauge, History, LockKeyhole, Radio, RefreshCw, Usb, Zap } from "lucide-react";
+import { Activity, AlertTriangle, BatteryCharging, Check, CircleDashed, Clock3, Cpu, Gauge, History, Lightbulb, LockKeyhole, Radio, RefreshCw, Usb, Zap } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiRequestError, getJson } from "@/lib/api";
 import type { BatteryRead, EventItem, ReaderStatus, ServiceStatus, SystemcoreStatus } from "@/lib/types";
@@ -80,6 +80,14 @@ export default function StatusPage() {
   const minVoltageText = measuredMinimum ? `${measuredMinimum.toFixed(2)} V` : minVoltage === undefined || minVoltage === Infinity ? "—" : `${minVoltage.toFixed(2)} V`;
   const lastWrite = service?.lastWrite;
   const hasReader = Boolean(reader?.readers.length);
+  const light = service?.readerLight;
+  const noTagLight = hasReader && reader?.cardPresent === false;
+  const lightLabel = !light ? "Checking" : light.mode === "off" ? "Off"
+    : noTagLight && light.mode === "flash" ? `${light.color === "red" ? "Fast" : "Slow"} amber / red pulse`
+    : noTagLight && light.mode === "solid" && light.color === "red" ? "Solid red · idle"
+    : `${light.mode === "flash" ? "Flashing" : "Solid"} ${light.color}`;
+  const lightTone = light?.color === "red" && !(noTagLight && light.mode === "solid") ? "bad"
+    : light?.color === "amber" ? "warn" : light?.color === "green" ? "good" : "neutral";
   const robotEnabled = system?.robotEnabled.enabled;
   const robotRunning = system?.robotService.running;
   const clockValid = system?.clock.valid;
@@ -106,6 +114,7 @@ export default function StatusPage() {
     <div className="section-heading"><div><h2>System health</h2><p>Connection and tracking signals from this device.</p></div><span className="updated-label">{updated ? `Updated ${updated.toLocaleTimeString()}` : "Connecting…"}</span></div>
     <div className="signal-grid">
       <Signal icon={<Usb size={20}/>} label="NFC reader" value={hasReader ? reader!.readers[0] : "Not connected"} detail={reader?.readers.length && reader.readers.length > 1 ? `${reader.readers.length} readers available` : reader?.error ?? undefined} tone={hasReader ? "good" : "bad"}/>
+      <Signal icon={<Lightbulb size={20}/>} label="Reader light" value={lightLabel} detail={light?.reason} tone={lightTone}/>
       <Signal icon={<Radio size={20}/>} label="Battery tag" value={reader?.cardPresent ? "Present" : "Not present"} detail={reader?.uid ? `UID ${reader.uid}` : "Waiting for tag"} tone={reader?.cardPresent ? "good" : "neutral"}/>
       <Signal icon={<Activity size={20}/>} label="Robot state" value={robotEnabled === true ? "Enabled" : robotEnabled === false ? "Disabled" : "Unknown"} detail={system?.robotEnabled.error} tone={robotEnabled === null || robotEnabled === undefined ? "warn" : "neutral"}/>
       <Signal icon={<Cpu size={20}/>} label="Robot code" value={robotRunning === true ? "Running" : robotRunning === false ? "Stopped" : "Unknown"} detail={system?.robotService.error} tone={robotRunning === true ? "good" : robotRunning === false ? "warn" : "neutral"}/>

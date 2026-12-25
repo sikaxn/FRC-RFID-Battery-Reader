@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, ClipboardList, Cpu, FileText, Radio, Save, ShieldCheck, Usb, Zap } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardList, Cpu, FileText, Lightbulb, Radio, Save, ShieldCheck, Usb, Volume2, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getJson, postJson } from "@/lib/api";
 import type { ReaderStatus, Settings, SettingsResponse } from "@/lib/types";
@@ -17,6 +17,7 @@ export default function SettingsPage() {
   const [readers, setReaders] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [message, setMessage] = useState<{ good: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -51,6 +52,20 @@ export default function SettingsPage() {
     }
   }
 
+  async function testReader(action: "beep" | "led" | "flash", color?: "off" | "red" | "green" | "amber") {
+    setFeedbackBusy(true);
+    setMessage(null);
+    try {
+      const result = await postJson<{ transport: "escape" | "card" }>("/api/reader/feedback", { action, ...(color ? { color } : {}) });
+      const path = result.transport === "escape" ? "No-tag reader control" : "Tag connection";
+      setMessage({ good: true, text: `${action === "beep" ? "Reader beep sent" : action === "flash" ? `${color} attention flash sent` : `Reader LED set to ${color}`} · ${path}.` });
+    } catch (cause) {
+      setMessage({ good: false, text: cause instanceof Error ? cause.message : "Reader test failed" });
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
+
   const readerChoices = Array.from(new Set([settings.readerSelection, ...readers])).filter(name => name !== "auto");
 
   return <>
@@ -62,7 +77,7 @@ export default function SettingsPage() {
 
       <section className="panel"><div className="panel-title"><ClipboardList size={18}/><h2>Write strategy</h2><span className="active-chip">ACTIVE</span></div><p className="panel-description">Usage energy can accumulate continuously; the tag write happens after disable.</p><label className="switch-row"><div><strong>Write on disable</strong><span>Only when the robot is confirmed disabled</span></div><input type="checkbox" checked={settings.writeOnDisable} disabled={!loaded} onChange={e => setSettings({ ...settings, writeOnDisable: e.target.checked })}/></label><p className="field-help">A free write slot is used immediately. After a physical write, the next one must wait 10 seconds; newer edits stay queued.</p></section>
 
-      <section className="panel"><div className="panel-title"><Usb size={18}/><h2>Reader selection</h2><span className="active-chip">ACTIVE</span></div><p className="panel-description">Choose which PC/SC reader handles battery tags.</p><label className="field"><span>NFC reader</span><select value={settings.readerSelection} disabled={!loaded} onChange={e => setSettings({ ...settings, readerSelection: e.target.value })}><option value="auto">Automatic · first available reader</option>{readerChoices.map(name => <option key={name} value={name}>{name}</option>)}</select></label><p className="field-help">{readers.length ? `${readers.length} reader${readers.length === 1 ? "" : "s"} detected.` : "No reader detected. Automatic selection will wait for one."}</p></section>
+      <section className="panel"><div className="panel-title"><Usb size={18}/><h2>Reader selection</h2><span className="active-chip">ACTIVE</span></div><p className="panel-description">Choose which PC/SC reader handles battery tags.</p><label className="field"><span>NFC reader</span><select value={settings.readerSelection} disabled={!loaded} onChange={e => setSettings({ ...settings, readerSelection: e.target.value })}><option value="auto">Automatic · first available reader</option>{readerChoices.map(name => <option key={name} value={name}>{name}</option>)}</select></label><p className="field-help">{readers.length ? `${readers.length} reader${readers.length === 1 ? "" : "s"} detected.` : "No reader detected. Automatic selection will wait for one."}</p><div className="reader-tests"><strong>ACR122U test controls</strong><div className="reader-test-actions"><button className="secondary-button" type="button" disabled={!loaded || feedbackBusy || !readers.length || settings.readerSelection !== saved.readerSelection} onClick={() => void testReader("beep")}><Volume2 size={15}/> Test beep</button><span><Lightbulb size={15}/> Solid</span>{(["green", "red", "amber", "off"] as const).map(color => <button key={color} className="secondary-button" type="button" disabled={!loaded || feedbackBusy || !readers.length || settings.readerSelection !== saved.readerSelection} onClick={() => void testReader("led", color)}>{color}</button>)}</div><div className="reader-test-actions reader-flash-tests"><span><Lightbulb size={15}/> Attention flash</span>{(["amber", "red"] as const).map(color => <button key={color} className="secondary-button" type="button" disabled={!loaded || feedbackBusy || !readers.length || settings.readerSelection !== saved.readerSelection} onClick={() => void testReader("flash", color)}>{color}</button>)}</div><p className="field-help">No-tag control is used when supported. The normal status light resumes after a test. Save a changed reader selection before testing it.</p></div></section>
 
       <section className="panel"><div className="panel-title"><ShieldCheck size={18}/><h2>Write verification</h2><span className="active-chip">ACTIVE</span></div><p className="panel-description">Read the tag back after writing and compare the complete record.</p><label className="switch-row"><div><strong>Verify after writing</strong><span>Recommended for pit use</span></div><input type="checkbox" checked={settings.verifyWrites} disabled={!loaded} onChange={e => setSettings({ ...settings, verifyWrites: e.target.checked })}/></label></section>
 

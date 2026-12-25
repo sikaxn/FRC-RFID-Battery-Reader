@@ -48,6 +48,7 @@ export type ServiceStatus = {
   expectedTagUid: string | null;
   currentTagUid: string | null;
   tagSwapped: boolean;
+  readerLight: { color: "off" | "green" | "amber" | "red"; mode: "off" | "solid" | "flash"; reason: string };
 };
 export type EventItem = { id: number; time: string; level: "info" | "success" | "warning" | "error"; message: string; component: string };
 export type Settings = { readerSelection: string; verifyWrites: boolean; logging: "normal" | "debug"; operatingMode: "management" | "automatic"; writeOnDisable: boolean; writeOnBoot: boolean; enforceDriverVersion: boolean };
