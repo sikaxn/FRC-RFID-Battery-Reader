@@ -25,3 +25,26 @@ def add_usage(record: dict, device: int, extra=0, voltage=0, when: str | None = 
     result["u"] = result["u"][-MAX_USAGE:]
     if int(device) == 2: result["cc"] += 1
     return result
+
+
+def upsert_robot_usage(record: dict, session_id: int, when: str,
+                       energy_kj: float, minimum_voltage: float | None) -> dict:
+    """Update one robot session across disable cycles and service restarts."""
+    result = normalize(record)
+    if session_id < 1 or not any(item["i"] == session_id for item in result["u"]):
+        if session_id <= max((item["i"] for item in result["u"]), default=0):
+            raise ValueError("Session ID conflicts with a newer tag record")
+        result["u"].append({"i": session_id, "t": when, "d": 1,
+                            "e": round(energy_kj), "v": round(minimum_voltage or 0, 2)})
+    else:
+        item = next(item for item in result["u"] if item["i"] == session_id)
+        if item["d"] != 1:
+            raise ValueError("Session ID belongs to a non-robot record")
+        item["t"] = when if when != "0000000000" else item["t"]
+        item["e"] = max(int(item["e"]), round(energy_kj))
+        voltage = round(minimum_voltage or 0, 2)
+        if voltage > 0:
+            item["v"] = min(float(item["v"]), voltage) if float(item["v"]) > 0 else voltage
+    result["u"].sort(key=lambda item: item["i"])
+    result["u"] = result["u"][-MAX_USAGE:]
+    return result

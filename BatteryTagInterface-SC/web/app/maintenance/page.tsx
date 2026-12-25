@@ -1,13 +1,13 @@
 "use client";
 
 import { AlertTriangle, ArchiveRestore, CheckCircle2, ChevronRight, Download, FileJson2, Fingerprint, LockKeyhole, Plus, RefreshCw, Save, ScanLine, ShieldCheck, Trash2, Upload, Wrench } from "lucide-react";
-import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { getJson, postJson } from "@/lib/api";
 import type { BatteryRead, BatteryRecord, BatteryUsage, ReaderStatus, ServiceStatus, SystemcoreStatus } from "@/lib/types";
-import { batteryStatusNames, formatBatteryTime } from "@/lib/types";
+import { formatBatteryTime } from "@/lib/types";
 
 type Message = { tone: "good" | "bad" | "warn"; text: string };
-type WriteResult = { uid: string; battery: BatteryRecord; verified: boolean };
+type WriteResult = { uid: string; battery: BatteryRecord; verified: boolean; queued?: boolean };
 const emptyRecord = (): BatteryRecord => ({ sn: "", fu: "0000000000", cc: 0, n: 0, u: [] });
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : "Request failed";
 
@@ -17,7 +17,11 @@ export default function MaintenancePage() {
   const [service, setService] = useState<ServiceStatus | null>(null);
   const [read, setRead] = useState<BatteryRead | null>(null);
   const [form, setForm] = useState<BatteryRecord>(emptyRecord);
+  const [initTeam, setInitTeam] = useState("");
+  const initTeamTouched = useRef(false);
+  const [initId, setInitId] = useState("");
   const [initSerial, setInitSerial] = useState("");
+  const [initSerialTouched, setInitSerialTouched] = useState(false);
   const [initDate, setInitDate] = useState("");
   const [usageDevice, setUsageDevice] = useState("robot");
   const [usageEnergy, setUsageEnergy] = useState("0");
@@ -31,6 +35,7 @@ export default function MaintenancePage() {
   const [message, setMessage] = useState<Message | null>(null);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
+  const sawQueuedWrite = useRef(false);
 
   const refreshSignals = useCallback(async () => {
     const [r, s, v] = await Promise.allSettled([
@@ -64,12 +69,33 @@ export default function MaintenancePage() {
     const timer = window.setInterval(refreshSignals, 3000);
     return () => window.clearInterval(timer);
   }, [refreshSignals]);
+  useEffect(() => {
+    let active = true;
+    void getJson<{ teamNumber: number | null }>("/api/systemcore/team").then(result => {
+      if (active && !initTeamTouched.current && result.teamNumber !== null) setInitTeam(String(result.teamNumber));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   useEffect(() => { if (reader?.uid) void readRecord(); else if (reader && !reader.cardPresent) { setRead(null); setForm(emptyRecord()); setExpected(null); } }, [reader?.uid, reader?.cardPresent, readRecord]);
+  useEffect(() => {
+    if (service?.queuedWrite) sawQueuedWrite.current = true;
+    else if (service && sawQueuedWrite.current) {
+      sawQueuedWrite.current = false;
+      setMessage(null);
+      if (reader?.cardPresent) void readRecord();
+    }
+  }, [service?.queuedWrite, reader?.cardPresent, readRecord]);
 
+  const suggestedSerial = /^\d{1,5}$/.test(initTeam) && /^\d{1,3}$/.test(initId) && Number(initId) <= 899
+    ? `${String(Number(initTeam)).padEnd(5, "-")}${String(Number(initId)).padStart(3, "0")}` : "";
+  useEffect(() => { if (!initSerialTouched) setInitSerial(suggestedSerial); }, [suggestedSerial, initSerialTouched]);
+
+  const editLocked = !service || !system || system.robotEnabled.enabled !== false || service.automaticPendingWrite || service.writeInProgress || busy;
   let lockedReason: string | null = null;
   if (!service || !reader || !system) lockedReason = "Waiting for the service and robot state";
   else if (system.robotEnabled.enabled === true) lockedReason = "Robot is enabled";
   else if (system.robotEnabled.enabled === null) lockedReason = "Robot enable state is unavailable";
+  else if (service.automaticPendingWrite) lockedReason = "Automatic usage write is pending";
   else if (service.writeInProgress || busy) lockedReason = "A write is in progress";
   else if (!reader.cardPresent) lockedReason = "Place a tag on the reader";
   const writeLocked = lockedReason !== null;
@@ -79,9 +105,17 @@ export default function MaintenancePage() {
     setBusy(true); setMessage(null); setVerification(null);
     try {
       const result = await postJson<WriteResult>(path, payload);
-      setExpected(result.battery);
-      setMessage({ tone: "good", text: `${label} saved${result.verified ? " and verified" : ""} on tag ${result.uid}.` });
-      await readRecord();
+      setExpected(result.queued ? null : result.battery);
+      setMessage(result.queued ?
+        { tone: "warn", text: `${label} queued for tag ${result.uid}. The latest record will be written when safe.` } :
+        { tone: "good", text: `${label} saved${result.verified ? " and verified" : ""} on tag ${result.uid}.` });
+      if (result.queued) {
+        sawQueuedWrite.current = true;
+        window.setTimeout(() => { void getJson<ServiceStatus>("/api/service/status").then(current => {
+          if (!current.queuedWrite) { sawQueuedWrite.current = false; setMessage(null); void readRecord(); }
+        }).catch(() => {}); }, 2500);
+      }
+      if (!result.queued) await readRecord();
       await refreshSignals();
     } catch (cause) { setMessage({ tone: "bad", text: errorText(cause) }); }
     finally { setBusy(false); }
@@ -164,22 +198,22 @@ export default function MaintenancePage() {
   }
 
   return <>
-    <div className="page-heading"><div><div className="eyebrow">BATTERY MANAGEMENT</div><h1>Maintenance</h1><p>Initialize, edit, back up, and verify battery tags.</p></div><button className="ghost-button" type="button" onClick={() => void readRecord(true)} disabled={!reader?.cardPresent || reading}><RefreshCw size={16} className={reading ? "spin" : ""}/> Read tag</button></div>
+    <div className="page-heading"><div><div className="eyebrow">ADVANCED TAG TOOLS</div><h1>Tag Maintenance</h1><p>Initialize, edit, back up, and verify battery tags.</p></div><button className="ghost-button" type="button" onClick={() => void readRecord(true)} disabled={!reader?.cardPresent || reading}><RefreshCw size={16} className={reading ? "spin" : ""}/> Read tag</button></div>
     <div className={`notice ${lockedReason ? "warning" : "success"}`}><LockKeyhole size={18}/><div><strong>{lockedReason ? "Writing locked" : "Ready to write"}</strong><span>{lockedReason ?? `Robot disabled · Tag ${reader?.uid ?? ""} present. Writes are checked again by the service.`}</span></div></div>
     {message && <div className={`notice ${message.tone === "good" ? "success" : message.tone === "bad" ? "danger" : "warning"}`} role="status">{message.tone === "good" ? <CheckCircle2 size={18}/> : <AlertTriangle size={18}/>}<div><span>{message.text}</span></div></div>}
 
     <div className="maintenance-grid">
-      <section className="panel"><div className="panel-title"><ScanLine size={18}/><h2>Tag initialization</h2></div><p className="panel-description">Format a MIFARE Classic 1K card and create a new battery record. This clears the card&apos;s current user data.</p><div className="form-grid"><label className="field"><span>Battery serial number</span><input value={initSerial} onChange={e => setInitSerial(e.target.value)} maxLength={64} placeholder="A0025"/></label><label className="field"><span>First-use date <em>optional</em></span><input type="datetime-local" value={initDate} onChange={e => setInitDate(e.target.value)}/></label></div><div className="form-foot"><span>Leave the date empty to use trusted SystemCore time.</span><button className="primary-button" type="button" disabled={writeLocked || !initSerial.trim()} onClick={() => void initialize()}><Plus size={16}/> Initialize tag</button></div></section>
+      <section className="panel"><div className="panel-title"><ScanLine size={18}/><h2>Tag initialization</h2></div><p className="panel-description">Format a MIFARE Classic 1K card and create a new battery record. This clears the card&apos;s current user data.</p><div className="form-grid"><label className="field"><span>Team number <em>from SystemCore, editable</em></span><input inputMode="numeric" pattern="[0-9]*" maxLength={5} value={initTeam} disabled={editLocked} onChange={e => { initTeamTouched.current = true; setInitTeam(e.target.value.replace(/\D/g, "").slice(0, 5)); }} placeholder="Team number"/></label><label className="field"><span>Battery ID <em>0–899</em></span><input inputMode="numeric" pattern="[0-9]*" maxLength={3} value={initId} disabled={editLocked} onChange={e => setInitId(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="025"/></label><label className="field"><span>Battery serial number <em>editable</em></span><input value={initSerial} disabled={editLocked} onChange={e => { setInitSerialTouched(true); setInitSerial(e.target.value); }} maxLength={64} placeholder="5516-025"/></label><label className="field"><span>First-use date <em>optional</em></span><input type="datetime-local" value={initDate} disabled={editLocked} onChange={e => setInitDate(e.target.value)}/></label></div><div className="suggested-row"><span>{suggestedSerial ? `Suggested serial: ${suggestedSerial}` : "Enter a battery ID for a team-based serial, or type any serial."}</span><button className="text-button" type="button" disabled={editLocked || !suggestedSerial} onClick={() => { setInitSerialTouched(false); setInitSerial(suggestedSerial); }}>Use suggested</button></div><div className="form-foot"><span>Only the serial is stored on the tag. Leave the date empty to use trusted SystemCore time.</span><button className="primary-button" type="button" disabled={writeLocked || !initSerial.trim()} onClick={() => void initialize()}><Plus size={16}/> Initialize tag</button></div></section>
 
-      <section className="panel"><div className="panel-title"><Fingerprint size={18}/><h2>Battery information</h2><span className="panel-title-aside">{read ? `UID ${read.uid}` : "No record loaded"}</span></div><p className="panel-description">Edit the stored identity and usage history. Only the latest 14 usage entries fit the tag format.</p><div className="form-grid"><label className="field"><span>Serial number</span><input value={form.sn} onChange={e => setForm({ ...form, sn: e.target.value })} disabled={!read} maxLength={64}/></label><label className="field"><span>Charge cycles</span><input type="number" min="0" step="1" value={form.cc} onChange={e => setForm({ ...form, cc: Number(e.target.value) })} disabled={!read}/></label><label className="field"><span>First use <em>YYMMDDHHMM UTC</em></span><input value={form.fu} onChange={e => setForm({ ...form, fu: e.target.value })} disabled={!read} maxLength={10}/></label><label className="field"><span>Battery status</span><select value={form.n} onChange={e => setForm({ ...form, n: Number(e.target.value) })} disabled={!read}>{batteryStatusNames.map((name, index) => <option key={name} value={index}>{name}</option>)}</select></label></div><div className="history-heading"><strong>Usage history</strong><span>{form.u.length} of 14 entries</span></div><div className="history-list">{form.u.length ? form.u.map((entry, index) => <div className="history-row" key={`${entry.i}-${index}`}><span className="history-index">#{entry.i}</span><label><span>Time · UTC</span><input aria-label={`Usage ${entry.i} time`} value={entry.t} maxLength={10} onChange={e => updateUsage(index, "t", e.target.value)} disabled={!read}/></label><label><span>Source</span><select aria-label={`Usage ${entry.i} source`} value={entry.d} onChange={e => updateUsage(index, "d", e.target.value)} disabled={!read}><option value={1}>Robot</option><option value={2}>Charger</option><option value={0}>Other</option></select></label><label><span>Energy · kJ</span><input aria-label={`Usage ${entry.i} energy`} type="number" min="0" step="1" value={entry.e} onChange={e => updateUsage(index, "e", e.target.value)} disabled={!read}/></label><label><span>Min V</span><input aria-label={`Usage ${entry.i} voltage`} type="number" min="0" step="0.01" value={entry.v} onChange={e => updateUsage(index, "v", e.target.value)} disabled={!read}/></label><button className="icon-button danger-text" type="button" title={`Remove usage ${entry.i}`} disabled={!read} onClick={() => setForm({ ...form, u: form.u.filter((_, position) => position !== index) })}><Trash2 size={16}/></button></div>) : <p className="empty-inline">No usage entries on this tag.</p>}</div><div className="form-foot"><span>{read ? `Stored first use: ${formatBatteryTime(read.battery.fu)}` : "Read a formatted battery tag to edit it."}</span><button className="primary-button" type="button" disabled={writeLocked || !read || !form.sn.trim()} onClick={() => void write("/api/battery/write", { battery: form }, "Battery record")}><Save size={16}/> Save record</button></div></section>
+      <section className="panel"><div className="panel-title"><Fingerprint size={18}/><h2>Battery information</h2><span className="panel-title-aside">{read ? `UID ${read.uid}` : "No record loaded"}</span></div><p className="panel-description">Edit the stored identity and usage history. Only the latest 14 usage entries fit the tag format. Set everyday status on the Battery Tag page.</p><div className="form-grid"><label className="field"><span>Serial number</span><input value={form.sn} onChange={e => setForm({ ...form, sn: e.target.value })} disabled={!read || editLocked} maxLength={64}/></label><label className="field"><span>Charge cycles</span><input type="number" min="0" step="1" value={form.cc} onChange={e => setForm({ ...form, cc: Number(e.target.value) })} disabled={!read || editLocked}/></label><label className="field"><span>First use <em>YYMMDDHHMM UTC</em></span><input value={form.fu} onChange={e => setForm({ ...form, fu: e.target.value })} disabled={!read || editLocked} maxLength={10}/></label></div><div className="history-heading"><strong>Usage history</strong><span>{form.u.length} of 14 entries</span></div><div className="history-list">{form.u.length ? form.u.map((entry, index) => <div className="history-row" key={`${entry.i}-${index}`}><span className="history-index">#{entry.i}</span><label><span>Time · UTC</span><input aria-label={`Usage ${entry.i} time`} value={entry.t} maxLength={10} onChange={e => updateUsage(index, "t", e.target.value)} disabled={!read || editLocked}/></label><label><span>Source</span><select aria-label={`Usage ${entry.i} source`} value={entry.d} onChange={e => updateUsage(index, "d", e.target.value)} disabled={!read || editLocked}><option value={1}>Robot</option><option value={2}>Charger</option><option value={0}>Other</option></select></label><label><span>Energy · kJ</span><input aria-label={`Usage ${entry.i} energy`} type="number" min="0" step="1" value={entry.e} onChange={e => updateUsage(index, "e", e.target.value)} disabled={!read || editLocked}/></label><label><span>Min V</span><input aria-label={`Usage ${entry.i} voltage`} type="number" min="0" step="0.01" value={entry.v} onChange={e => updateUsage(index, "v", e.target.value)} disabled={!read || editLocked}/></label><button className="icon-button danger-text" type="button" title={`Remove usage ${entry.i}`} disabled={!read || editLocked} onClick={() => setForm({ ...form, u: form.u.filter((_, position) => position !== index) })}><Trash2 size={16}/></button></div>) : <p className="empty-inline">No usage entries on this tag.</p>}</div><div className="form-foot"><span>{read ? `Stored first use: ${formatBatteryTime(read.battery.fu)}` : "Read a formatted battery tag to edit it."}</span><button className="primary-button" type="button" disabled={writeLocked || !read || !form.sn.trim()} onClick={() => void write("/api/battery/write", { battery: form }, "Battery record")}><Save size={16}/> Save record</button></div></section>
 
-      <section className="panel"><div className="panel-title"><Plus size={18}/><h2>Manual usage</h2></div><p className="panel-description">Append a robot or charging event. Charging also increments the cycle count.</p><div className="form-grid three"><label className="field"><span>Usage type</span><select value={usageDevice} onChange={e => setUsageDevice(e.target.value)}><option value="robot">Robot usage</option><option value="charger">Charging</option></select></label><label className="field"><span>Energy · kJ</span><input type="number" min="0" step="1" value={usageEnergy} onChange={e => setUsageEnergy(e.target.value)}/></label><label className="field"><span>Minimum voltage · V</span><input type="number" min="0" step="0.01" value={usageVoltage} onChange={e => setUsageVoltage(e.target.value)}/></label></div><div className="form-foot"><span>The current trusted SystemCore time is used for the entry.</span><button className="primary-button" type="button" disabled={writeLocked || !read} onClick={() => void recordUsage()}><Plus size={16}/> Record usage</button></div></section>
+      <section className="panel"><div className="panel-title"><Plus size={18}/><h2>Manual usage</h2></div><p className="panel-description">Append a robot or charging event. Charging also increments the cycle count.</p><div className="form-grid three"><label className="field"><span>Usage type</span><select value={usageDevice} disabled={editLocked} onChange={e => setUsageDevice(e.target.value)}><option value="robot">Robot usage</option><option value="charger">Charging</option></select></label><label className="field"><span>Energy · kJ</span><input type="number" min="0" step="1" value={usageEnergy} disabled={editLocked} onChange={e => setUsageEnergy(e.target.value)}/></label><label className="field"><span>Minimum voltage · V</span><input type="number" min="0" step="0.01" value={usageVoltage} disabled={editLocked} onChange={e => setUsageVoltage(e.target.value)}/></label></div><div className="form-foot"><span>The current trusted SystemCore time is used for the entry.</span><button className="primary-button" type="button" disabled={writeLocked || !read} onClick={() => void recordUsage()}><Plus size={16}/> Record usage</button></div></section>
 
       <section className="panel"><div className="panel-title"><ArchiveRestore size={18}/><h2>Backup and restore</h2></div><p className="panel-description">Export the current battery record as JSON or restore a saved record to the tag on the reader.</p><div className="backup-actions"><button className="secondary-button" type="button" disabled={!read} onClick={exportBackup}><Download size={17}/> Export JSON</button><label className="secondary-button file-button"><Upload size={17}/> Choose backup<input type="file" accept=".json,application/json" onChange={e => void selectBackup(e)}/></label></div>{restoreRecord && <div className="restore-preview"><FileJson2 size={18}/><div><strong>{restoreRecord.sn}</strong><span>{restoreName} · {restoreRecord.u.length} usage entries</span></div><button className="primary-button" type="button" disabled={writeLocked} onClick={() => void restore()}>Restore</button></div>}</section>
 
-      <section className="panel"><div className="panel-title"><ShieldCheck size={18}/><h2>Verification</h2></div><p className="panel-description">Read the tag back and validate its battery record. After a write, compare it to the last saved record.</p><div className="form-foot"><span className={verification ? "verified-text" : ""}>{verification ?? "No verification performed in this browser session."}</span><button className="secondary-button" type="button" disabled={!reader?.cardPresent || reading} onClick={() => void verify()}><ShieldCheck size={17}/> Read back &amp; validate</button></div></section>
+      <section className="panel"><div className="panel-title"><ShieldCheck size={18}/><h2>Verification</h2></div><p className="panel-description">Read the tag back and validate its battery record. After a write, compare it to the last saved record.</p><div className="form-foot"><span className={verification ? "verified-text" : ""}>{verification ?? "No verification performed in this browser session."}</span><button className="secondary-button" type="button" disabled={!reader?.cardPresent || reading || service?.queuedWrite} onClick={() => void verify()}><ShieldCheck size={17}/> Read back &amp; validate</button></div></section>
     </div>
 
-    <details className="panel advanced-panel"><summary><div className="panel-title"><Wrench size={18}/><h2>Advanced tag diagnostics</h2></div><span>Raw NDEF and user-area tools <ChevronRight size={16}/></span></summary><div className="advanced-content"><p className="panel-description">Inspect the card UID, complete user area, and NDEF message. Raw writes replace the NDEF message and may remove the battery record.</p><button className="secondary-button" type="button" disabled={!reader?.cardPresent} onClick={() => void inspectRaw()}><ScanLine size={16}/> Read raw data</button>{raw && <div className="raw-fields"><label className="field"><span>UID</span><input readOnly value={raw.uid}/></label><label className="field"><span>NDEF message · hex</span><textarea readOnly rows={4} value={raw.ndefHex}/></label><label className="field"><span>User area · hex</span><textarea readOnly rows={7} value={raw.userAreaHex}/></label></div>}<div className="raw-write"><label className="field"><span>Replace NDEF message · hex</span><textarea rows={4} value={rawHex} onChange={e => setRawHex(e.target.value)} placeholder="Complete NDEF message, without TLV wrapper"/></label><button className="danger-button" type="button" disabled={writeLocked || !rawHex.trim()} onClick={() => void writeRaw()}>Write raw NDEF</button></div></div></details>
+    <details className="panel advanced-panel"><summary><div className="panel-title"><Wrench size={18}/><h2>Advanced tag diagnostics</h2></div><span>Raw NDEF and user-area tools <ChevronRight size={16}/></span></summary><div className="advanced-content"><p className="panel-description">Inspect the card UID, complete user area, and NDEF message. Raw writes replace the NDEF message and may remove the battery record.</p><button className="secondary-button" type="button" disabled={!reader?.cardPresent} onClick={() => void inspectRaw()}><ScanLine size={16}/> Read raw data</button>{raw && <div className="raw-fields"><label className="field"><span>UID</span><input readOnly value={raw.uid}/></label><label className="field"><span>NDEF message · hex</span><textarea readOnly rows={4} value={raw.ndefHex}/></label><label className="field"><span>User area · hex</span><textarea readOnly rows={7} value={raw.userAreaHex}/></label></div>}<div className="raw-write"><label className="field"><span>Replace NDEF message · hex</span><textarea rows={4} value={rawHex} disabled={editLocked} onChange={e => setRawHex(e.target.value)} placeholder="Complete NDEF message, without TLV wrapper"/></label><button className="danger-button" type="button" disabled={writeLocked || !rawHex.trim()} onClick={() => void writeRaw()}>Write raw NDEF</button></div></div></details>
   </>;
 }

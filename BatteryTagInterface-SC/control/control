@@ -1,6 +1,6 @@
 Package: battery-tag-interface
-Version: 1.3.1
-Description: Next.js battery tag management and diagnostics for Systemcore
+Version: 1.6.0
+Description: Battery Tracker for Systemcore
 Section: robotics
 Priority: optional
 Maintainer: FRC RFID Battery Reader
@@ -8,6 +8,7 @@ Architecture: aarch64
 Source: local
 X-Port: 7520
 X-Has-UI: true
+X-Display-Name: Battery Tracker
 X-Auto-Start: true
 X-Icon-Path: /opt/battery-tag-interface/icon.png
 X-Services: battery-tag-interface,battery-tag-pcscd

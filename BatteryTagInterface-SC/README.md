@@ -1,4 +1,4 @@
-# Battery Tag Interface for Systemcore
+# Battery Tracker for SystemCore
 
 This package adds an ACR122U-backed battery-tag interface to Systemcore at
 `http://<systemcore-ip>:7520/`. It is designed for MIFARE Classic 1K cards
@@ -21,28 +21,25 @@ dangling service link. The IPK data archive lists only package-owned paths, so
 opkg does not register `.` or shared parent directories such as `/etc` and
 `/opt` as package files.
 
-The ACR122U is a userspace USB CCID device (`072f:2200`). CTRE's CANivore IPKs
-provide kernel modules for CAN hardware, so their module loading steps are not
-needed here. Their explicit `prerm` cleanup pattern informs this package's
-service lifecycle.
+The ACR122U is a userspace USB CCID device (`072f:2200`). The package uses no
+kernel module or bus device for battery telemetry.
 
 ## Use
 
 Open the package from SystemCore's Package Manager, or browse directly to port
-7520. The three-page Next.js interface is exported as static files and served
+7520. The Next.js interface is exported as static files and served
 by the existing Python service. There is no Node.js process on SystemCore.
 
 - **Status** shows the tag record, reader, robot, and service signals, plus a
   rolling event log, authentication failures, successful writes, package
   version, session ID, and instantaneous power. Fields without a live source
   show `—` or `Unavailable`; the optional Java driver is neutral.
-- **Maintenance** initializes tags, edits battery records and usage history,
+- **Battery Tag** reads the card and sets Normal, Practice, Scrap, or Other.
+- **Tag Maintenance** initializes tags, edits battery records and usage history,
   records manual usage, exports and restores JSON backups, and verifies a
   read-back. Raw NDEF and user-area diagnostics are collapsed under Advanced.
-- **Settings** saves reader selection, read-back verification, and logging.
-  Automatic tracking, PD discovery and selection, write strategy, voltage and
-  energy data sources, and retries are visible but disabled until the service
-  implements them. Write strategy and energy data source are separate controls.
+- **Settings** saves operating mode, write-on-disable strategy, reader selection,
+  read-back verification, and logging. Other write triggers are planned.
 
 For raw NDEF writing, enter a complete NDEF message in hexadecimal without the
 TLV wrapper. The service adds the NDEF TLV and terminator.
@@ -51,7 +48,9 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
 
 - **Initialize tag** is the destructive new-card flow: it preserves the card's
   UID, clears MIFARE Classic data blocks, rebuilds the NDEF MAD entry, applies
-  the NFC Forum NDEF key, and writes an empty battery record.
+  the NFC Forum NDEF key, and writes an empty battery record. The team field is
+  prefilled from SystemCore's team API and can be changed. Team and battery ID
+  suggest a serial such as `5516-003`; the final serial can also be edited.
 - **Read battery tag** validates and displays the established schema: serial,
   first-use time, cycle count, status (`0` normal, `1` practice, `2` scrap,
   `3` other), and the newest 14 usage records.
@@ -60,7 +59,12 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
 - The record editor supports metadata/history correction. The web interface
   and API reject manual writes while the robot is enabled or its enable state
   is unavailable. Writes are serialized and read-back verification is on by
-  default.
+  default. A shared, persistent limiter permits one tag write operation every
+  10 seconds, including initialization, manual, raw, and automatic writes.
+  Battery record edits and automatic usage are queued per tag UID while waiting;
+  newer edits merge into the desired record and only that record is written.
+  Initialization and raw NDEF actions wait for a write slot. A queued write or
+  more than five write attempts in a rolling minute shows a Status warning.
 
 ## SystemCore status and time
 
@@ -74,15 +78,26 @@ TLV wrapper. The service adds the NDEF TLV and terminator.
   `http://127.0.0.1:4802/api/time` endpoint. `clock_valid` is authoritative;
   an RTC can be valid when `ntp_synced` is false.
 
-Status and Maintenance refresh these signals every three seconds. Failed reads report
+`GET /api/systemcore/team` reads the configured team number from
+`http://127.0.0.1:4800/api/team` for the initialization form.
+
+The WPILib example in `service/README.md` is copied under `service/`. It uses
+the local NetworkTables server on port 6810 to exchange state and optional
+voltage, power, or cumulative energy measurements with the Python service.
+
+Status and Tag Maintenance refresh these signals every three seconds. Failed reads report
 `null` rather than incorrectly treating an unavailable source as disabled or
 stopped. Initializing a tag and recording manual usage use the legacy
 `0000000000` timestamp when the SystemCore clock is untrusted or its time API
 is unavailable. The battery JSON format is unchanged.
 
-These signals are the first integration step for automatic tracking. This
-version still performs tag writes only in response to explicit API or web
-requests; it does not create automatic usage sessions or measure PD energy yet.
+Automatic tracking is opt-in in Settings. The service allocates a usage session
+when a valid battery tag is present at robot enable. It updates the same usage
+entry across enable cycles and writes on confirmed disable, after rechecking
+the tag UID and serial. Pending sessions survive service restarts. If the robot
+program supplies power or cumulative energy, the service integrates it; if it
+supplies voltage, the service tracks minimum voltage. No robot program is
+required to track the session itself.
 
 ## Build the IPK
 
@@ -108,8 +123,10 @@ cd .\BatteryTagInterface-SC
 `web/` with `npm ci && npm run build`, then run `./build-cross.sh` with
 `SDK_DIR` set if the SDK is elsewhere. The cross build downloads pinned
 PC/SC-Lite and CCID source archives into the ignored
-`.vendor/` cache, verifies their SHA-256 hashes, compiles them with the SDK,
-and produces `battery-tag-interface_1.3.1_aarch64.ipk` locally.
+`build/vendor/` cache, verifies their SHA-256 hashes, compiles them with the SDK,
+and produces `dist/battery-tag-interface_1.6.0_aarch64.ipk` locally. The build
+also stages RobotPy NTCore's Python 3.13 ARM64 wheels under the package's
+private directory.
 
 Install the IPK in the SystemCore Package Manager or with `sudo opkg install`
 on the target.

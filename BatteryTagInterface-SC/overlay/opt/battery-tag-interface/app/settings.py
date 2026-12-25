@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 from threading import Lock
 
-DEFAULTS = {"readerSelection": "auto", "verifyWrites": True, "logging": "normal"}
+DEFAULTS = {"readerSelection": "auto", "verifyWrites": True, "logging": "normal",
+            "operatingMode": "management", "writeOnDisable": True}
 SETTINGS_PATH = Path(os.environ.get("BATTERY_TAG_SETTINGS_PATH", "/var/lib/battery-tag-interface/settings.json"))
 
 
@@ -25,8 +26,9 @@ class SettingsStore:
 
     @staticmethod
     def validate(data) -> dict:
-        if not isinstance(data, dict) or set(data) != set(DEFAULTS):
-            raise ValueError("Settings must contain readerSelection, verifyWrites, and logging")
+        if not isinstance(data, dict) or set(data) - set(DEFAULTS):
+            raise ValueError("Settings contain unsupported fields")
+        data = {**DEFAULTS, **data}
         reader = data["readerSelection"]
         if not isinstance(reader, str) or not reader or len(reader) > 128 or any(ord(c) < 32 for c in reader):
             raise ValueError("Invalid reader selection")
@@ -34,6 +36,10 @@ class SettingsStore:
             raise ValueError("verifyWrites must be a boolean")
         if data["logging"] not in ("normal", "debug"):
             raise ValueError("logging must be normal or debug")
+        if data["operatingMode"] not in ("management", "automatic"):
+            raise ValueError("operatingMode must be management or automatic")
+        if not isinstance(data["writeOnDisable"], bool):
+            raise ValueError("writeOnDisable must be a boolean")
         return {key: data[key] for key in DEFAULTS}
 
     def get(self) -> dict:

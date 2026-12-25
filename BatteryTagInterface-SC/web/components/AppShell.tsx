@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, ArrowUpRight, BatteryFull, CircleHelp, Settings2, Wrench } from "lucide-react";
+import { Activity, ArrowUpRight, BatteryFull, CircleHelp, Settings2, Tag, Wrench } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { getJson } from "@/lib/api";
 import type { ServiceStatus } from "@/lib/types";
 
 const navigation = [
   { href: "/", label: "Status", icon: Activity },
-  { href: "/maintenance/", label: "Maintenance", icon: Wrench },
+  { href: "/battery-tag/", label: "Battery Tag", icon: Tag },
+  { href: "/maintenance/", label: "Tag Maintenance", icon: Wrench },
   { href: "/settings/", label: "Settings", icon: Settings2 },
 ];
 
@@ -38,7 +39,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <aside className="sidebar">
         <div className="brand-row">
           <div className="brand-icon"><BatteryFull size={23} strokeWidth={2.1} /></div>
-          <div><div className="brand-title">Battery Tag</div><div className="brand-subtitle">SYSTEMCORE INTERFACE</div></div>
+          <div><div className="brand-title">Battery Tracker</div><div className="brand-subtitle">SYSTEMCORE</div></div>
         </div>
         <div className="sidebar-section-label">WORKSPACE</div>
         <nav className="nav-list" aria-label="Primary navigation">
@@ -60,11 +61,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       <div className="main-column">
         <header className="topbar">
-          <div className="topbar-identity"><span className="topbar-mark">BT</span><span>Battery Tag Interface</span></div>
+          <div className="topbar-identity"><span className="topbar-mark">BT</span><span>Battery Tracker</span></div>
           <div className="topbar-right"><span className={`topbar-indicator ${reachable ? "online" : "offline"}`}>{reachable ? "Live" : "Offline"}</span><a href="http://172.26.0.1/system" target="_blank" rel="noreferrer" title="Open SystemCore console"><CircleHelp size={18}/></a></div>
         </header>
-        <main className="content">{children}</main>
-        <footer className="page-footer">Battery Tag Interface <span>·</span> SystemCore</footer>
+        <main className={`content ${pathname === "/" ? "status-content" : ""}`}>{children}</main>
+        <footer className="page-footer">Battery Tracker <span>·</span> SystemCore</footer>
       </div>
     </div>
   );

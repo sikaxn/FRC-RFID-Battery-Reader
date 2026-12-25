@@ -9,6 +9,7 @@ import json
 
 ENABLE_NODE = Path("/dev/mrccan/enabledro")
 TIME_URL = "http://127.0.0.1:4802/api/time"
+TEAM_URL = "http://127.0.0.1:4800/api/team"
 ROBOT_UNIT = "robot.service"
 
 
@@ -53,6 +54,18 @@ def clock_status(url: str = TIME_URL) -> dict:
         return {"valid": None, "error": str(exc)}
     return {"valid": data["clock_valid"], "source": data.get("clock_source"),
             "ntpSynced": data.get("ntp_synced"), "epochMs": data.get("epoch_ms")}
+
+
+def team_status(url: str = TEAM_URL) -> dict:
+    try:
+        with urlopen(url, timeout=2) as response:
+            data = json.load(response)
+        number = data.get("team_number") if isinstance(data, dict) else None
+        if isinstance(number, bool) or not isinstance(number, int) or not 0 <= number <= 99999:
+            raise ValueError("SystemCore team response lacks a valid team_number")
+    except (OSError, ValueError, TypeError) as exc:
+        return {"teamNumber": None, "error": str(exc)}
+    return {"teamNumber": number}
 
 
 def snapshot() -> dict:

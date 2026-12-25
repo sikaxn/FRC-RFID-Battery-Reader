@@ -8,16 +8,21 @@ import mimetypes
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
+from time import monotonic, sleep
 from urllib.parse import unquote, urlparse
 
-from battery import add_usage, normalize, timestamp
+from battery import add_usage, normalize, timestamp, upsert_robot_usage
 from ndef import (initialize_classic_1k, parse_text_record, read_user_area,
                   text_record, uid, unwrap_ndef_tlv, wrap_raw_ndef,
                   write_user_area)
+from nt_link import NtLink
 from pcsc import Pcsc, PcscError
 from runtime import RuntimeStatus
 from settings import STORE
+from tracker import Tracker
+from write_limit import WriteLimiter, WriteRateLimited
+from write_queue import WriteQueue
 import systemcore_state
 
 ROOT = Path(__file__).parent
@@ -25,6 +30,10 @@ WEB_ROOT = ROOT.parent / "web"
 VERSION = (ROOT / "version.txt").read_text().strip() if (ROOT / "version.txt").exists() else "development"
 NFC_LOCK = Lock()
 RUNTIME = RuntimeStatus()
+TRACKER = Tracker()
+WRITE_LIMITER = WriteLimiter()
+WRITE_QUEUE = WriteQueue()
+QUEUE_RETRY_AFTER = 0.0
 
 
 class ApiError(Exception):
@@ -43,21 +52,41 @@ def manual_write_allowed():
         raise ApiError("Tag editing is locked while the robot is enabled", 409)
     if enabled is None:
         raise ApiError("Robot enable state is unavailable; tag editing is locked", 503)
+    if STORE.get()["operatingMode"] == "automatic" and TRACKER.pending():
+        raise ApiError("Automatic usage is pending; wait for its tag write before editing", 409)
 
 
-def operation(fn, action: str | None = None):
-    acquired = NFC_LOCK.acquire(blocking=action is None)
-    if not acquired:
-        raise ApiError("Reader is busy; retry after the current operation", 409)
+def note_write_rate(count: int):
+    RUNTIME.observe("highWriteRate", count > 5,
+                    f"High tag write activity: {count} writes in one minute" if count > 5 else None,
+                    "tag")
+
+
+def operation(fn, action: str | None = None, automatic: bool = False):
+    while True:
+        if action:
+            remaining = WRITE_LIMITER.remaining()
+            if remaining > 0:
+                sleep(min(remaining, 0.5))
+                continue
+        acquired = NFC_LOCK.acquire(timeout=10.0) if action else NFC_LOCK.acquire()
+        if not acquired:
+            raise ApiError("Reader is busy; retry after the current operation", 409)
+        if action and WRITE_LIMITER.remaining() > 0:
+            NFC_LOCK.release()
+            continue
+        break
     started = False
     try:
-        if action:
+        if action and not automatic:
             manual_write_allowed()
-            RUNTIME.begin_write(action)
-            started = True
         reader = STORE.get()["readerSelection"]
         card = Pcsc().connect(None if reader == "auto" else reader)
         try:
+            if action:
+                note_write_rate(WRITE_LIMITER.reserve())
+                RUNTIME.begin_write(action)
+                started = True
             result = fn(card)
         finally:
             card.close()
@@ -92,8 +121,9 @@ def read_battery(card) -> dict:
     return result
 
 
-def write_battery(card, record) -> dict:
-    manual_write_allowed()
+def write_battery(card, record, automatic: bool = False) -> dict:
+    if not automatic:
+        manual_write_allowed()
     if not isinstance(record, dict) or not str(record.get("sn", "")).strip():
         raise ValueError("Battery record needs a serial number")
     record = normalize(record)
@@ -152,6 +182,187 @@ def systemcore_status() -> dict:
     return result
 
 
+def service_status() -> dict:
+    automatic = STORE.get()["operatingMode"] == "automatic"
+    count = WRITE_LIMITER.count_last_minute()
+    note_write_rate(count)
+    queued = WRITE_QUEUE.count()
+    tracker_status = TRACKER.status(automatic)
+    return {**RUNTIME.snapshot(VERSION), **tracker_status,
+            "automaticPendingWrite": tracker_status["pendingWrite"],
+            "pendingWrite": tracker_status["pendingWrite"] or queued > 0,
+            "queuedWrite": queued > 0, "queuedCount": queued,
+            "writesLastMinute": count, "writeRateWarning": count > 5,
+            "writeCooldownSeconds": round(WRITE_LIMITER.remaining(), 1)}
+
+
+def queue_record(build_record, action: str) -> dict:
+    """Coalesce manual record edits without consuming a physical write slot."""
+    if not NFC_LOCK.acquire(timeout=10.0):
+        raise ApiError("Reader is busy; retry after the current operation", 409)
+    try:
+        manual_write_allowed()
+        reader = STORE.get()["readerSelection"]
+        card = Pcsc().connect(None if reader == "auto" else reader)
+        try:
+            present = read_battery(card)
+            previous = WRITE_QUEUE.get(present["uid"])
+            base = previous["record"] if previous and previous["record"] else present["battery"]
+            desired = normalize(build_record(base))
+            if not desired["sn"].strip():
+                raise ValueError("Battery record needs a serial number")
+            WRITE_QUEUE.replace_manual(present["uid"], present["battery"]["sn"],
+                                       desired, action)
+            RUNTIME.event("warning", f"{action} queued for battery {desired['sn']}", "tag")
+            return {"uid": present["uid"], "battery": desired, "verified": False,
+                    "queued": True}
+        finally:
+            card.close()
+    except Exception as exc:
+        if "authenticate" in str(exc).lower():
+            RUNTIME.authentication_failure(exc)
+        raise
+    finally:
+        NFC_LOCK.release()
+
+
+def process_queued_write(card: dict | None) -> dict | None:
+    """Apply the latest desired record when its tag is present and robot is disabled."""
+    global QUEUE_RETRY_AFTER
+    if card is None or WRITE_LIMITER.remaining() > 0 or monotonic() < QUEUE_RETRY_AFTER:
+        return None
+    job = WRITE_QUEUE.get(card["uid"])
+    if job is None or not NFC_LOCK.acquire(blocking=False):
+        return None
+    reader_card = None
+    started = False
+    try:
+        if systemcore_state.enabled_status()["enabled"] is not False:
+            return None
+        reader = STORE.get()["readerSelection"]
+        reader_card = Pcsc().connect(None if reader == "auto" else reader)
+        present = read_battery(reader_card)
+        if present["uid"] != job["uid"] or present["battery"]["sn"] != job["expectedSerial"]:
+            raise ApiError("Queued battery identity no longer matches the tag", 409)
+        desired = normalize(job["record"] or present["battery"])
+        intent = job.get("autoIntent")
+        if intent:
+            desired = upsert_robot_usage(desired, intent["id"], intent["when"],
+                                         intent["energyKj"], intent["minimumVoltageV"])
+        if present["battery"] != desired:
+            if systemcore_state.enabled_status()["enabled"] is not False:
+                return None
+            note_write_rate(WRITE_LIMITER.reserve())
+            RUNTIME.begin_write(job["action"])
+            started = True
+            write_battery(reader_card, desired, automatic=True)
+            RUNTIME.finish_write(job["action"])
+            started = False
+        WRITE_QUEUE.remove(job["uid"], job["id"])
+        if intent:
+            TRACKER.committed(intent["id"], desired["sn"])
+        QUEUE_RETRY_AFTER = 0.0
+        RUNTIME.event("success", f"Queued record applied to battery {desired['sn']}", "tag")
+        return {"uid": job["uid"], "battery": desired}
+    except WriteRateLimited:
+        return None
+    except Exception as exc:
+        QUEUE_RETRY_AFTER = monotonic() + 5.0
+        if started:
+            RUNTIME.finish_write(job["action"], exc)
+        if job.get("autoIntent"):
+            TRACKER.failed()
+        if "authenticate" in str(exc).lower():
+            RUNTIME.authentication_failure(exc)
+        RUNTIME.observe("queuedWriteError", str(exc),
+                        f"Queued tag write deferred: {exc}", "tag")
+        return None
+    finally:
+        if reader_card is not None:
+            reader_card.close()
+        NFC_LOCK.release()
+
+
+def tracking_loop():
+    """Track robot sessions even when no robot library is running."""
+    link = None
+    next_link_attempt = 0.0
+    next_card_scan = 0.0
+    last_record_read = 0.0
+    card = None
+    while True:
+        if link is None and monotonic() >= next_link_attempt:
+            try:
+                link = NtLink()
+                RUNTIME.event("info", "NetworkTables service link started", "driver")
+            except Exception as exc:
+                RUNTIME.observe("ntLinkError", str(exc),
+                                f"NetworkTables unavailable: {exc}", "driver")
+                next_link_attempt = monotonic() + 10.0
+        try:
+            enabled = systemcore_state.enabled_status()["enabled"]
+            settings = STORE.get()
+            automatic = settings["operatingMode"] == "automatic"
+            now = monotonic()
+            if now >= next_card_scan:
+                next_card_scan = now + (2.0 if automatic else 5.0)
+                try:
+                    present_uid = operation(uid)
+                    if (card is None or card["uid"] != present_uid or
+                            now - last_record_read >= 30.0):
+                        try:
+                            card = operation(read_battery)
+                            last_record_read = now
+                        except Exception:
+                            card = None
+                except Exception:
+                    card = None
+            if link is not None:
+                try:
+                    sample = link.read_driver()
+                    if sample is not None:
+                        TRACKER.accept_driver(sample, enabled)
+                except (ValueError, TypeError) as exc:
+                    RUNTIME.observe("driverSampleError", str(exc),
+                                    f"Invalid Java driver sample: {exc}", "driver")
+            intent = TRACKER.observe(card, enabled, automatic,
+                                     settings["writeOnDisable"], trusted_timestamp())
+            if intent is not None:
+                try:
+                    if WRITE_QUEUE.submit_auto(intent):
+                        RUNTIME.event("warning", f"Automatic usage queued for battery {intent['serial']}", "tag")
+                except Exception as exc:
+                    TRACKER.failed()
+                    RUNTIME.observe("automaticQueueError", str(exc),
+                                    f"Could not queue automatic usage: {exc}", "tag")
+            applied = process_queued_write(card)
+            if applied is not None:
+                card = applied
+                last_record_read = monotonic()
+            if link is not None:
+                link.publish_state({"protocol": 1, "version": VERSION,
+                                    "tagPresent": card is not None,
+                                    "uid": card["uid"] if card else None,
+                                    "battery": card["battery"] if card else None,
+                                    "service": service_status()})
+            driver_connected = TRACKER.status(automatic)["javaDriverConnected"]
+            RUNTIME.observe("driverConnected", driver_connected,
+                            "Java driver connected" if driver_connected is True else
+                            "Java driver disconnected" if driver_connected is False else None,
+                            "driver")
+        except Exception as exc:
+            RUNTIME.observe("trackingLoopError", str(exc),
+                            f"Tracking loop error: {exc}", "service")
+            if link is not None:
+                try:
+                    link.close()
+                except Exception:
+                    pass
+                link = None
+                next_link_attempt = monotonic() + 10.0
+        sleep(1.0)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         if STORE.get()["logging"] == "debug" or not self.path.startswith("/api/"):
@@ -203,14 +414,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(reader_status())
             if path == "/api/systemcore/status":
                 return self.reply(systemcore_status())
+            if path == "/api/systemcore/team":
+                return self.reply(systemcore_state.team_status())
             if path == "/api/service/status":
-                return self.reply(RUNTIME.snapshot(VERSION))
+                return self.reply(service_status())
             if path == "/api/events":
                 return self.reply({"events": RUNTIME.events()})
             if path == "/api/settings":
                 return self.reply({"settings": STORE.get(), "capabilities": {
-                    "automaticTracking": False, "powerDistribution": False,
-                    "javaDriver": False, "readerSelection": True,
+                    "automaticTracking": True, "javaDriver": True, "readerSelection": True,
                     "verifyWrites": True, "logging": True}})
             if path == "/api/read":
                 return self.reply(operation(read_ndef))
@@ -219,6 +431,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "Not found"}, 404)
         except ApiError as exc:
             return self.reply({"error": str(exc)}, exc.status)
+        except WriteRateLimited as exc:
+            return self.reply({"error": str(exc), "retryAfterSeconds": exc.retry_after_seconds}, 429)
         except (PcscError, OSError) as exc:
             return self.reply({"error": str(exc)}, 503)
         except (ValueError, TypeError) as exc:
@@ -250,10 +464,12 @@ class Handler(BaseHTTPRequestHandler):
                     initialize_classic_1k(card)
                     return write_battery(card, {"sn": serial, "fu": first_use,
                                                 "cc": 0, "n": note, "u": []})
-                return self.reply(operation(initialize, "Tag initialization"))
+                result = operation(initialize, "Tag initialization")
+                WRITE_QUEUE.remove(result["uid"])
+                return self.reply(result)
             if path == "/api/battery/write":
-                return self.reply(operation(lambda card: write_battery(card, data.get("battery")),
-                                            "Battery record write"))
+                return self.reply(queue_record(lambda current: data.get("battery"),
+                                               "Battery record write"), 202)
             if path == "/api/battery/usage":
                 device = data.get("device")
                 device = {"robot": 1, "charger": 2}.get(str(device).lower(), device)
@@ -265,20 +481,16 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Energy and voltage must be nonnegative")
                 when = trusted_timestamp()
 
-                def usage(card):
-                    current = read_battery(card)["battery"]
-                    return write_battery(card, add_usage(current, int(device), extra, voltage, when))
-                return self.reply(operation(usage, "Manual usage write"))
+                return self.reply(queue_record(
+                    lambda current: add_usage(current, int(device), extra, voltage, when),
+                    "Manual usage write"), 202)
             if path == "/api/battery/status":
                 note = int(data.get("n"))
                 if note not in range(4):
                     raise ValueError("Battery status must be 0, 1, 2, or 3")
 
-                def set_status(card):
-                    current = read_battery(card)["battery"]
-                    current["n"] = note
-                    return write_battery(card, current)
-                return self.reply(operation(set_status, "Battery status write"))
+                return self.reply(queue_record(lambda current: {**current, "n": note},
+                                               "Battery status write"), 202)
             if path == "/api/write-raw":
                 value = "".join(str(data.get("hex", "")).split())
                 if len(value) % 2:
@@ -288,9 +500,13 @@ class Handler(BaseHTTPRequestHandler):
                 message = text_record(str(data.get("text", "")))
             else:
                 return self.reply({"error": "Not found"}, 404)
-            return self.reply(operation(lambda card: write_raw(card, message), "Raw NDEF write"))
+            result = operation(lambda card: write_raw(card, message), "Raw NDEF write")
+            WRITE_QUEUE.remove(result["uid"])
+            return self.reply(result)
         except ApiError as exc:
             return self.reply({"error": str(exc)}, exc.status)
+        except WriteRateLimited as exc:
+            return self.reply({"error": str(exc), "retryAfterSeconds": exc.retry_after_seconds}, 429)
         except (PcscError, OSError) as exc:
             return self.reply({"error": str(exc)}, 503)
         except (ValueError, TypeError) as exc:
@@ -300,4 +516,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    Thread(target=tracking_loop, name="battery-tracker", daemon=True).start()
     ThreadingHTTPServer(("", 7520), Handler).serve_forever()

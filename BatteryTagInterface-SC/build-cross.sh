@@ -9,7 +9,9 @@ sdk_dir=$(readlink -f "$sdk_dir")
 target=aarch64-buildroot-linux-gnu
 sysroot=$sdk_dir/$target/sysroot
 prefix=/opt/battery-tag-interface
-vendor=$root/.vendor
+build_dir=$root/build
+vendor=$build_dir/vendor
+dist_dir=$root/dist
 test -f "$root/web/out/index.html" || {
     echo "Next.js export missing. Run build.ps1 or build web with npm ci && npm run build first." >&2
     exit 1
@@ -24,11 +26,15 @@ test "$(cat "$sdk_dir/share/buildroot/sdk-location")" = "$sdk_dir" || {
     echo "Run $sdk_dir/relocate-sdk.sh before building" >&2
     exit 1
 }
-for tool in meson ninja flex curl sha256sum ar tar; do
+for tool in meson ninja flex curl sha256sum ar tar python3; do
     command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
 done
 
-mkdir -p "$vendor"
+mkdir -p "$vendor" "$dist_dir"
+python3 -m pip download 'pyntcore==2027.0.0a7' \
+    --platform manylinux_2_39_aarch64 --python-version 313 \
+    --implementation cp --abi cp313 --only-binary=:all: \
+    --dest "$vendor/pyntcore"
 fetch_source() {
     archive=$1
     url=$2
@@ -45,7 +51,7 @@ fetch_source ccid-1.8.2.tar.xz \
     https://ccid.apdu.fr/files/ccid-1.8.2.tar.xz \
     d74294e23d436546c3e719c95a4da180b17f5e7ffdd36efca53f75351cb0de75
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/battery-tag-build.XXXXXXXX")
+work=$(mktemp -d "$build_dir/work.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT HUP INT TERM
 tar -xJf "$vendor/pcsc-lite-2.5.1.tar.xz" -C "$work"
 tar -xJf "$vendor/ccid-1.8.2.tar.xz" -C "$work"
@@ -107,6 +113,11 @@ stage=$work/package
 mkdir -p "$stage$prefix/app" "$stage$prefix/web" "$stage$prefix/lib" "$stage$prefix/sbin" \
     "$stage$prefix/drivers" "$stage$prefix/licenses" \
     "$stage/etc/systemd/system" "$stage/CONTROL"
+python3 -m pip install 'pyntcore==2027.0.0a7' \
+    --no-index --find-links "$vendor/pyntcore" \
+    --platform manylinux_2_39_aarch64 --python-version 313 \
+    --implementation cp --abi cp313 --only-binary=:all: --no-compile \
+    --target "$stage$prefix/python"
 for file in overlay/opt/battery-tag-interface/app/*.py; do
     sed 's/\r$//' "$file" > "$stage$prefix/app/$(basename "$file")"
 done
@@ -141,7 +152,7 @@ done
 name=$(sed -n 's/^Package: //p' "$stage/CONTROL/control")
 version=$(sed -n 's/^Version: //p' "$stage/CONTROL/control")
 test -n "$name" && test -n "$version"
-output=$root/${name}_${version}_aarch64.ipk
+output=$dist_dir/${name}_${version}_aarch64.ipk
 printf '2.0\n' > "$work/debian-binary"
 tar --sort=name --owner=0 --group=0 --numeric-owner \
     -czf "$work/control.tar.gz" -C "$stage/CONTROL" .

@@ -4,7 +4,7 @@ import { AppShell } from "@/components/AppShell";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Battery Tag Interface",
+  title: "Battery Tracker",
   description: "SystemCore battery tag management and diagnostics",
   icons: { icon: "/favicon.svg" },
 };

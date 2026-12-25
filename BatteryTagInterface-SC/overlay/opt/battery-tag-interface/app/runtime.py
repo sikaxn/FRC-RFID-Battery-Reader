@@ -62,10 +62,7 @@ class RuntimeStatus:
         with self._lock:
             return {"version": version, "uptimeSeconds": round(monotonic() - self._started),
                     "authFailures": self.auth_failures, "successfulWrites": self.successful_writes,
-                    "lastWrite": self.last_write, "writeInProgress": self.write_in_progress,
-                    "sessionId": None, "sessionEnergyKj": None, "instantPowerW": None,
-                    "pendingWrite": False, "automaticTracking": False,
-                    "powerDistribution": None, "javaDriverConnected": None}
+                    "lastWrite": self.last_write, "writeInProgress": self.write_in_progress}
 
     def events(self) -> list[dict]:
         with self._lock:

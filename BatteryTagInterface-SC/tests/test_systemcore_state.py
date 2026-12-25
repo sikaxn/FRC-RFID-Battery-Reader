@@ -47,6 +47,12 @@ class SystemcoreStateTests(unittest.TestCase):
         with patch.object(systemcore_state, "urlopen", return_value=io.BytesIO(b"{}")):
             self.assertIsNone(systemcore_state.clock_status()["valid"])
 
+    def test_team_number_comes_from_systemcore_config(self):
+        with patch.object(systemcore_state, "urlopen", return_value=io.BytesIO(b'{"team_number":9999}')):
+            self.assertEqual(systemcore_state.team_status()["teamNumber"], 9999)
+        with patch.object(systemcore_state, "urlopen", return_value=io.BytesIO(b'{"team_number":"9999"}')):
+            self.assertIsNone(systemcore_state.team_status()["teamNumber"])
+
     def test_battery_timestamp_is_zero_until_clock_is_trusted(self):
         with patch.object(server.systemcore_state, "clock_status", return_value={"valid": None}):
             self.assertEqual(server.trusted_timestamp(), "0000000000")

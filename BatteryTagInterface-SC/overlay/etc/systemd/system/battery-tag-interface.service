@@ -1,5 +1,5 @@
 [Unit]
-Description=Battery Tag Interface (ACR122U)
+Description=Battery Tracker (ACR122U)
 After=battery-tag-pcscd.service network.target
 Wants=battery-tag-pcscd.service
 
@@ -7,6 +7,7 @@ Wants=battery-tag-pcscd.service
 Type=simple
 ExecStart=/opt/battery-tag-interface/app/server.py
 Environment=LD_LIBRARY_PATH=/opt/battery-tag-interface/lib
+Environment=PYTHONPATH=/opt/battery-tag-interface/python
 Restart=on-failure
 RestartSec=2
 StateDirectory=battery-tag-interface

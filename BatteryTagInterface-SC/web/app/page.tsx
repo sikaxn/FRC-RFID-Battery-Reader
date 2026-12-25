@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, AlertTriangle, BatteryCharging, Check, CircleDashed, Clock3, Cpu, Gauge, HardDrive, History, LockKeyhole, Radio, RefreshCw, Usb, Zap } from "lucide-react";
+import { Activity, AlertTriangle, BatteryCharging, Check, CircleDashed, Clock3, Cpu, Gauge, History, LockKeyhole, Radio, RefreshCw, Usb, Zap } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getJson } from "@/lib/api";
 import type { BatteryRead, EventItem, ReaderStatus, ServiceStatus, SystemcoreStatus } from "@/lib/types";
@@ -71,7 +71,8 @@ export default function StatusPage() {
 
   const record = battery?.battery;
   const minVoltage = record?.u.map(item => Number(item.v)).filter(value => Number.isFinite(value) && value > 0).reduce((min, value) => Math.min(min, value), Infinity);
-  const minVoltageText = minVoltage === undefined || minVoltage === Infinity ? "—" : `${minVoltage.toFixed(2)} V`;
+  const measuredMinimum = service?.minimumVoltageV && service.minimumVoltageV > 0 ? service.minimumVoltageV : null;
+  const minVoltageText = measuredMinimum ? `${measuredMinimum.toFixed(2)} V` : minVoltage === undefined || minVoltage === Infinity ? "—" : `${minVoltage.toFixed(2)} V`;
   const lastWrite = service?.lastWrite;
   const hasReader = Boolean(reader?.readers.length);
   const robotEnabled = system?.robotEnabled.enabled;
@@ -81,15 +82,16 @@ export default function StatusPage() {
   return <>
     <div className="page-heading"><div><div className="eyebrow">OVERVIEW</div><h1>Status</h1><p>Live battery, reader, and robot signals.</p></div><button className="ghost-button" type="button" onClick={() => void refresh()} disabled={refreshing}><RefreshCw size={16} className={refreshing ? "spin" : ""} /> Refresh</button></div>
     {error && <div className="notice danger"><AlertTriangle size={18}/><div><strong>Service unavailable</strong><span>{error} Check the package and services in SystemCore.</span></div></div>}
-    {batteryError && reader?.cardPresent && <div className="notice warning"><AlertTriangle size={18}/><div><strong>Tag detected, record unavailable</strong><span>{batteryError}. Use Maintenance to inspect or initialize this tag.</span></div></div>}
+    {(service?.queuedWrite || service?.writeRateWarning) && <div className="notice warning" role="status"><AlertTriangle size={18}/><div><strong>{service.queuedWrite ? `${service.queuedCount} tag write${service.queuedCount === 1 ? "" : "s"} queued` : "High tag write activity"}</strong><span>{service.queuedWrite ? `The newest record will be written when the same tag is present, the robot is disabled, and the 10-second interval has passed.` : `${service.writesLastMinute} write attempts in the past minute.`}{service.writeRateWarning && service.queuedWrite ? ` ${service.writesLastMinute} write attempts in the past minute.` : ""}</span></div></div>}
+    {batteryError && reader?.cardPresent && <div className="notice warning"><AlertTriangle size={18}/><div><strong>Tag detected, record unavailable</strong><span>{batteryError}. Use Tag Maintenance to inspect or initialize this tag.</span></div></div>}
 
     <section className="hero-card">
       <div className="hero-top"><div className="hero-kicker"><span className="hero-kicker-dot" /> BATTERY ON READER</div><span className={`status-pill ${record ? (record.n === 0 ? "good" : record.n === 2 ? "bad" : "warn") : "neutral"}`}>{record ? batteryStatusNames[record.n] ?? "Unknown" : reader?.cardPresent ? "Record unavailable" : "No tag"}</span></div>
       <div className="hero-main"><div><div className="hero-label">Battery serial number</div><div className="hero-serial">{record?.sn || "—"}</div><div className="hero-caption">{record ? `First use ${formatBatteryTime(record.fu)}` : reader?.cardPresent ? `UID ${reader.uid}` : "Place a battery tag on the NFC reader"}</div></div><div className="hero-battery-art"><BatteryCharging size={76} strokeWidth={1.15}/></div></div>
       <div className="metric-grid">
         <div className="metric"><span>Charge cycles</span><strong>{record ? record.cc : "—"}</strong><small>Recorded on tag</small></div>
-        <div className="metric"><span>Minimum voltage</span><strong>{minVoltageText}</strong><small>From stored usage</small></div>
-        <div className="metric"><span>Session energy</span><strong>{service?.sessionEnergyKj === null || service?.sessionEnergyKj === undefined ? "—" : `${service.sessionEnergyKj} kJ`}</strong><small>{service?.automaticTracking ? "Current session" : "Automatic tracking unavailable"}</small></div>
+        <div className="metric"><span>Minimum voltage</span><strong>{minVoltageText}</strong><small>{measuredMinimum ? "Current session" : "From stored usage"}</small></div>
+        <div className="metric"><span>Session energy</span><strong>{service?.sessionEnergyKj === null || service?.sessionEnergyKj === undefined || !service?.energyDataAvailable ? "—" : `${service.sessionEnergyKj} kJ`}</strong><small>{service?.energyDataAvailable ? "Robot supplied" : "No energy data"}</small></div>
       </div>
     </section>
 
@@ -97,18 +99,17 @@ export default function StatusPage() {
     <div className="signal-grid">
       <Signal icon={<Usb size={20}/>} label="NFC reader" value={hasReader ? reader!.readers[0] : "Not connected"} detail={reader?.readers.length && reader.readers.length > 1 ? `${reader.readers.length} readers available` : reader?.error ?? undefined} tone={hasReader ? "good" : "bad"}/>
       <Signal icon={<Radio size={20}/>} label="Battery tag" value={reader?.cardPresent ? "Present" : "Not present"} detail={reader?.uid ? `UID ${reader.uid}` : "Waiting for tag"} tone={reader?.cardPresent ? "good" : "neutral"}/>
-      <Signal icon={<HardDrive size={20}/>} label="Power distribution" value={service?.powerDistribution ?? "Unavailable"} detail={service?.automaticTracking ? "Live data" : "Automatic tracking not active"} tone={service?.powerDistribution ? "good" : "neutral"}/>
       <Signal icon={<Activity size={20}/>} label="Robot state" value={robotEnabled === true ? "Enabled" : robotEnabled === false ? "Disabled" : "Unknown"} detail={system?.robotEnabled.error} tone={robotEnabled === null || robotEnabled === undefined ? "warn" : "neutral"}/>
       <Signal icon={<Cpu size={20}/>} label="Robot code" value={robotRunning === true ? "Running" : robotRunning === false ? "Stopped" : "Unknown"} detail={system?.robotService.error} tone={robotRunning === true ? "good" : robotRunning === false ? "warn" : "neutral"}/>
       <Signal icon={<CircleDashed size={20}/>} label="Java driver" value={service?.javaDriverConnected === true ? "Connected" : service?.javaDriverConnected === false ? "Disconnected" : "Not configured"} detail="Optional for tag management" tone={service?.javaDriverConnected ? "good" : "neutral"}/>
-      <Signal icon={<Zap size={20}/>} label="Energy data source" value={service?.automaticTracking ? "Automatic" : "Unavailable"} detail={service?.automaticTracking ? undefined : "No automatic energy calculation"} tone={service?.automaticTracking ? "good" : "neutral"}/>
+      <Signal icon={<Zap size={20}/>} label="Energy data source" value={service?.energyDataAvailable ? (service?.instantPowerW != null ? "Robot power" : "Robot energy") : "Unavailable"} detail={service?.energyDataAvailable ? "Via NetworkTables" : "No energy measurements"} tone={service?.energyDataAvailable ? "good" : "neutral"}/>
       <Signal icon={<Clock3 size={20}/>} label="System time" value={clockValid === true ? "Valid" : clockValid === false ? "Untrusted" : "Unknown"} detail={system?.clock.source ? `Source: ${system.clock.source}` : system?.clock.error} tone={clockValid === true ? "good" : "warn"}/>
       <Signal icon={<Check size={20}/>} label="Last tag write" value={lastWrite ? (lastWrite.status === "success" ? "Successful" : "Failed") : "None yet"} detail={lastWrite ? `${lastWrite.action} · ${eventTime(lastWrite.time)}` : "This service session"} tone={lastWrite ? (lastWrite.status === "success" ? "good" : "bad") : "neutral"}/>
-      <Signal icon={<History size={20}/>} label="Pending write" value={service?.writeInProgress ? "In progress" : service?.pendingWrite ? "Pending" : "None"} detail={service?.automaticTracking ? undefined : "Manual writes only"} tone={service?.writeInProgress || service?.pendingWrite ? "warn" : "neutral"}/>
+      <Signal icon={<History size={20}/>} label="Pending write" value={service?.writeInProgress ? "In progress" : service?.queuedWrite ? "Queued" : service?.pendingWrite ? "Pending" : "None"} detail={service?.writeCooldownSeconds ? `Next write in ${Math.ceil(service.writeCooldownSeconds)}s` : service?.automaticTracking ? "Ready" : "Manual writes only"} tone={service?.writeInProgress || service?.pendingWrite ? "warn" : "neutral"}/>
     </div>
 
     <div className="detail-row">
-      <section className="panel compact"><div className="panel-title"><LockKeyhole size={17}/><h2>Diagnostics</h2></div><div className="stat-pairs"><div><span>Authentication failures</span><strong>{service?.authFailures ?? "—"}</strong></div><div><span>Successful writes</span><strong>{service?.successfulWrites ?? "—"}</strong></div><div><span>Package version</span><strong>{service?.version ?? "—"}</strong></div><div><span>Current session ID</span><strong>{service?.sessionId ?? "—"}</strong></div><div><span>Instantaneous power</span><strong>{service?.instantPowerW == null ? "—" : `${service.instantPowerW} W`}</strong></div></div></section>
+      <section className="panel compact"><div className="panel-title"><LockKeyhole size={17}/><h2>Diagnostics</h2></div><div className="stat-pairs"><div><span>Authentication failures</span><strong>{service?.authFailures ?? "—"}</strong></div><div><span>Successful writes</span><strong>{service?.successfulWrites ?? "—"}</strong></div><div><span>Writes · last minute</span><strong>{service?.writesLastMinute ?? "—"}</strong></div><div><span>Package version</span><strong>{service?.version ?? "—"}</strong></div><div><span>Current session ID</span><strong>{service?.sessionId ?? "—"}</strong></div><div><span>Live voltage</span><strong>{service?.liveVoltageV == null ? "—" : `${service.liveVoltageV.toFixed(2)} V`}</strong></div><div><span>Instantaneous power</span><strong>{service?.instantPowerW == null ? "—" : `${service.instantPowerW} W`}</strong></div></div></section>
       <section className="panel events-panel"><div className="panel-title"><Gauge size={17}/><h2>Live diagnostics</h2><span className="live-chip"><span/>LIVE</span></div><div className="events-list" aria-live="polite">{events.length ? events.slice(0, 12).map(event => <div className="event" key={event.id}><time>{eventTime(event.time)}</time><span className={`event-marker ${event.level}`}/><span>{event.message}</span></div>) : <div className="empty-events">Events will appear here as the reader and robot state change.</div>}</div></section>
     </div>
   </>;

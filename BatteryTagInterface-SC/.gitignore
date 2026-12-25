@@ -1,7 +1,7 @@
 # Downloaded sources and local build artifacts.
-.vendor/
-_extract/
-third_party/
+build/*
+!build/README.md
+!build/build-1.3.0.log
 .package-stage/
 *.ipk
 __pycache__/
@@ -9,6 +9,7 @@ web/node_modules/
 web/.next/
 web/out/
 web/.env.local
+web/*.tsbuildinfo
 
 # Legacy build artifacts may still exist in old working trees. They are never
 # copied into the new package.

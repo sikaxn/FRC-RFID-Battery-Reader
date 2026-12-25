@@ -28,14 +28,22 @@ export type ServiceStatus = {
   writeInProgress: boolean;
   sessionId: number | null;
   sessionEnergyKj: number | null;
+  minimumVoltageV: number | null;
+  liveVoltageV: number | null;
   instantPowerW: number | null;
+  energyDataAvailable: boolean;
   pendingWrite: boolean;
+  automaticPendingWrite: boolean;
+  queuedWrite: boolean;
+  queuedCount: number;
+  writesLastMinute: number;
+  writeRateWarning: boolean;
   automaticTracking: boolean;
-  powerDistribution: string | null;
+  writeCooldownSeconds: number;
   javaDriverConnected: boolean | null;
 };
 export type EventItem = { id: number; time: string; level: "info" | "success" | "warning" | "error"; message: string; component: string };
-export type Settings = { readerSelection: string; verifyWrites: boolean; logging: "normal" | "debug" };
+export type Settings = { readerSelection: string; verifyWrites: boolean; logging: "normal" | "debug"; operatingMode: "management" | "automatic"; writeOnDisable: boolean };
 export type SettingsResponse = { settings: Settings; capabilities: Record<string, boolean> };
 
 export const batteryStatusNames = ["Normal", "Practice", "Scrap", "Other"];
